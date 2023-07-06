@@ -1,0 +1,36 @@
+{
+    "python.autoComplete.extraPaths": [
+        "/home/sandeep/Desktop/jeeves_ws/install/slam_toolbox/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/rtabmap_python",
+        "/home/sandeep/Desktop/jeeves_ws/install/rtabmap_python/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/install/rtabmap_msgs/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/install/nav2_common/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/jeeves_sim_description",
+        "/home/sandeep/Desktop/jeeves_ws/install/jeeves_sim_description/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/jeeves_pkg",
+        "/home/sandeep/Desktop/jeeves_ws/install/jeeves_pkg/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/camera_calibration/src",
+        "/home/sandeep/Desktop/jeeves_ws/install/camera_calibration/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/ros2_workspace/build/isaac_ros_navigation_goal",
+        "/home/sandeep/Desktop/ros2_workspace/install/isaac_ros_navigation_goal/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/ros2_workspace/install/isaac_ros2_messages/lib/python3.8/site-packages",
+        "/opt/ros/foxy/lib/python3.8/site-packages"
+    ],
+    "python.analysis.extraPaths": [
+        "/home/sandeep/Desktop/jeeves_ws/install/slam_toolbox/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/rtabmap_python",
+        "/home/sandeep/Desktop/jeeves_ws/install/rtabmap_python/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/install/rtabmap_msgs/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/install/nav2_common/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/jeeves_sim_description",
+        "/home/sandeep/Desktop/jeeves_ws/install/jeeves_sim_description/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/jeeves_pkg",
+        "/home/sandeep/Desktop/jeeves_ws/install/jeeves_pkg/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/jeeves_ws/build/camera_calibration/src",
+        "/home/sandeep/Desktop/jeeves_ws/install/camera_calibration/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/ros2_workspace/build/isaac_ros_navigation_goal",
+        "/home/sandeep/Desktop/ros2_workspace/install/isaac_ros_navigation_goal/lib/python3.8/site-packages",
+        "/home/sandeep/Desktop/ros2_workspace/install/isaac_ros2_messages/lib/python3.8/site-packages",
+        "/opt/ros/foxy/lib/python3.8/site-packages"
+    ]
+}
