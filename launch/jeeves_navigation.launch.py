@@ -53,7 +53,11 @@ def generate_launch_description():
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource([nav2_bringup_launch_dir, "/bringup_launch.py"]),
-                launch_arguments={"map": map_dir, "use_sim_time": use_sim_time, "params_file": param_dir}.items(),
+                launch_arguments={"map": map_dir, 
+                                  "use_sim_time": use_sim_time, 
+                                  "params_file": param_dir,
+                                  "default_bt_xml_filename" : os.path.join(get_package_share_directory('jeeves_navigation'),
+                                                                           'params', 'navigate_w_replanning_and_recovery_and_speed.xml')}.items(),
             ),
         ]
     )
