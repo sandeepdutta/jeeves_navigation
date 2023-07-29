@@ -166,7 +166,8 @@ local_costmap:
       width: 3
       height: 3
       resolution: 0.05
-      robot_radius: 0.5
+      #robot_radius: 0.4
+      footprint: "[[0.30 0.30] [0.30 -0.30] [-0.3 -0.3] [-0.3 0.3]]"
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -207,12 +208,13 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      update_frequency: 10.0
-      publsih_frequency: 0.5
+      update_frequency: 1.0
+      publsih_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
       use_sim_time: True
       robot_radius: 0.36
+      #footprint: [[0.30 0.30] [0.30 -0.30] [-0.3 -0.3] [-0.3 0.3]]
       resolution: 0.05
       plugins: ["static_layer", "obstacle_layer", "voxel_layer", "inflation_layer"]
       obstacle_layer:
