@@ -116,7 +116,7 @@ controller_server:
       plugin: "nav2_rotation_shim_controller::RotationShimController"
       primary_controller: "dwb_core::DWBLocalPlanner"
       angular_dist_threshold: 0.785
-      forward_sampling_distance: 0.5
+      forward_sampling_distance: 0.25
       rotate_to_heading_angular_vel: 0.45
       max_angular_accel: 0.8
       simulate_ahead_time: 1.0
@@ -143,13 +143,13 @@ controller_server:
       linear_granularity: 0.05
       angular_granularity: 0.025
       transform_tolerance: 0.5
-      xy_goal_tolerance: 0.25
+      xy_goal_tolerance: 0.15
       trans_stopped_velocity: 0.25
       short_circuit_trajectory_evaluation: False 
       stateful: True
       critics: ["RotateToGoal", "Oscillation", "GoalAlign", "PathAlign", "PathDist", "GoalDist", "BaseObstacle"]
-      BaseObstacle.scale: 0.03
-      PathAlign.scale: 62.0
+      BaseObstacle.scale: 0.02
+      PathAlign.scale: 32.0
       PathAlign.forward_point_distance: 0.05
       GoalAlign.scale: 24.0
       GoalAlign.forward_point_distance: 0.05
@@ -175,6 +175,7 @@ local_costmap:
       width: 3
       height: 3
       resolution: 0.05
+      transform_tolerance: 1.0
       #robot_radius: 0.4
       footprint: "[[0.2 0.3] [0.2 -0.3] [-0.45 -0.3] [-0.45 0.3]]"
       plugins: ["voxel_layer",  "inflation_layer"]
@@ -208,7 +209,7 @@ local_costmap:
         z_voxels: 16
         max_obstacle_height: 3.0
         mark_threshold: 0
-        observation_sources: pointcloud
+        observation_sources: scan
         pointcloud:
           topic: /clipped_pcl
           min_obstacle_height: 0.01
@@ -241,20 +242,27 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       use_sim_time: True
-      robot_radius: 0.36
-      #footprint: [[0.30 0.30] [0.30 -0.30] [-0.3 -0.3] [-0.3 0.3]]
+      #robot_radius: 0.36
+      footprint: "[[0.2 0.3] [0.2 -0.3] [-0.45 -0.3] [-0.45 0.3]]"
       resolution: 0.05
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer","voxel_layer"]
+      plugins: ["static_layer",  "obstacle_layer", "inflation_layer" ]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
-        observation_sources: scan
+        observation_sources: scan pointcloud
         scan:
           topic: /scan
           max_obstacle_height: 2.0
           clearing: True
           marking: True
           data_type: "LaserScan"
+        pointcloud:
+          topic: /clipped_pcl
+          min_obstacle_height: 0.01 
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "PointCloud2"
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
@@ -266,7 +274,7 @@ global_costmap:
         mark_threshold: 0
         observation_sources: pointcloud
         pointcloud:
-          topic: /zedm_ir/points
+          topic: /clipped_pcl
           min_obstacle_height: 0.01 
           max_obstacle_height: 2.0
           clearing: True
