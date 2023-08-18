@@ -13,6 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from ast import arguments
 from launch import LaunchDescription
 from ament_index_python.packages import get_package_share_directory
 import launch_ros.actions
@@ -31,5 +32,6 @@ def generate_launch_description():
             name='ekf_filter_node',
             output='screen',
             parameters=[os.path.join(get_package_share_directory("jeeves_navigation"), 'params', 'ekf.yaml')],
+            #arguments=['--ros-args','--log-level','DEBUG']
            ),
 ])

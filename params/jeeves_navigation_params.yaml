@@ -118,7 +118,7 @@ controller_server:
       angular_dist_threshold: 0.785
       forward_sampling_distance: 0.25
       rotate_to_heading_angular_vel: 0.45
-      max_angular_accel: 0.8
+      max_angular_accel: 1.0
       simulate_ahead_time: 1.0
       #plugin: "dwb_core::DWBLocalPlanner"
       debug_trajectory_details: true
