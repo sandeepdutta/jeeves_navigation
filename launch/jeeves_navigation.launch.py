@@ -13,11 +13,12 @@ from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-
+from launch.conditions import IfCondition
 
 def generate_launch_description():
 
     use_sim_time = LaunchConfiguration("use_sim_time", default="True")
+    start_rviz = LaunchConfiguration("start_rviz", default="True")
 
     map_dir = LaunchConfiguration(
         "map",
@@ -49,10 +50,11 @@ def generate_launch_description():
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(nav2_bringup_launch_dir, "rviz_launch.py")),
+                condition=IfCondition(start_rviz),
                 launch_arguments={"namespace": "", "use_namespace": "False", "rviz_config": rviz_config_dir}.items(),
             ),
             IncludeLaunchDescription(
-                PythonLaunchDescriptionSource([nav2_bringup_launch_dir, "/bringup_launch.py"]),
+                PythonLaunchDescriptionSource(os.path.join(nav2_bringup_launch_dir, "bringup_launch.py")),
                 launch_arguments={"map": map_dir, 
                                   "use_sim_time": use_sim_time, 
                                   "params_file": param_dir,
