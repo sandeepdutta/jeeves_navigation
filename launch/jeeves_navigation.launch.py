@@ -9,16 +9,23 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.actions import IncludeLaunchDescription
+from launch.actions import IncludeLaunchDescription, LogInfo
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition,UnlessCondition
 
 def generate_launch_description():
 
-    use_sim_time = LaunchConfiguration("use_sim_time", default="True")
-    start_rviz = LaunchConfiguration("start_rviz", default="True")
+    use_hardware = LaunchConfiguration("use_hardware", default="False")
+    if (PythonExpression(use_hardware)):
+        param_file = "jeeves_navigation_params_hardware.yaml"
+        use_sim_time = LaunchConfiguration("use_sim_time", default="False")
+        use_simt = "false"
+    else:
+        param_file = "jeeves_navigation_params.yaml"
+        use_sim_time = LaunchConfiguration("use_sim_time", default="True")
+        use_simt = "true"
 
     map_dir = LaunchConfiguration(
         "map",
@@ -31,7 +38,7 @@ def generate_launch_description():
     param_dir = LaunchConfiguration(
         "params_file",
         default=os.path.join(
-            get_package_share_directory("jeeves_navigation"), "params", "jeeves_navigation_params.yaml"
+            get_package_share_directory("jeeves_navigation"), "params", param_file
         ),
     )
 
@@ -46,11 +53,11 @@ def generate_launch_description():
                 "params_file", default_value=param_dir, description="Full path to param file to load"
             ),
             DeclareLaunchArgument(
-                "use_sim_time", default_value="true", description="Use simulation (Omniverse Isaac Sim) clock if true"
+                "use_sim_time", default_value=use_simt, description="Use simulation (Omniverse Isaac Sim) clock if true"
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(nav2_bringup_launch_dir, "rviz_launch.py")),
-                condition=IfCondition(start_rviz),
+                condition=UnlessCondition(use_hardware),
                 launch_arguments={"namespace": "", "use_namespace": "False", "rviz_config": rviz_config_dir}.items(),
             ),
             IncludeLaunchDescription(
