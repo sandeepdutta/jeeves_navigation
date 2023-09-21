@@ -32,6 +32,7 @@ def generate_launch_description():
             name='ekf_filter_node',
             output='screen',
             parameters=[os.path.join(get_package_share_directory("jeeves_navigation"), 'params', 'ekf.yaml')],
-            #arguments=['--ros-args','--log-level','DEBUG']
+            #prefix=['gdbserver localhost:2020 '],
+            arguments=['--ros-args','--log-level','INFO']
            ),
 ])
