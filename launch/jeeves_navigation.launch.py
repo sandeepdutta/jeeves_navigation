@@ -9,10 +9,10 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.actions import IncludeLaunchDescription, LogInfo
+from launch.actions import IncludeLaunchDescription, LogInfo, GroupAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetRemap
 from launch.conditions import IfCondition,UnlessCondition
 
 def generate_launch_description():
@@ -61,13 +61,18 @@ def generate_launch_description():
                 condition=UnlessCondition(use_hardware),
                 launch_arguments={"namespace": "", "use_namespace": "False", "rviz_config": rviz_config_dir}.items(),
             ),
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(os.path.join(nav2_bringup_launch_dir, "bringup_launch.py")),
-                launch_arguments={"map": map_dir, 
-                                  "use_sim_time": use_sim_time, 
-                                  "params_file": param_dir,
-                                  "default_bt_xml_filename" : os.path.join(get_package_share_directory('jeeves_navigation'),
-                                                                           'params', 'navigate_w_replanning_and_recovery_and_speed.xml')}.items(),
-            ),
+            GroupAction(
+                actions=[
+                    SetRemap(src='/cmd_vel', dst='/diffbot_base_controller/cmd_vel_unstamped'),
+                    IncludeLaunchDescription(
+                        PythonLaunchDescriptionSource(os.path.join(nav2_bringup_launch_dir, "bringup_launch.py")),
+                        launch_arguments={"map": map_dir, 
+                                        "use_sim_time": use_sim_time, 
+                                        "params_file": param_dir,
+                                        "default_nav_through_poses_bt_xml" : os.path.join(get_package_share_directory('jeeves_navigation'),
+                                                                                'params', 'navigate_w_replanning_and_recovery_and_speed.xml')}.items(),
+                    ),
+                ]
+            )
         ]
     )

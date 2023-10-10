@@ -31,5 +31,6 @@ def generate_launch_description():
             name='ukf_filter_node',
             output='screen',
             parameters=[os.path.join(get_package_share_directory("jeeves_navigation"), 'params', 'ukf.yaml')],
+            remappings=[('/cmd_vel','/diffbot_base_controller/cmd_vel_unstamped')]
            ),
 ])
