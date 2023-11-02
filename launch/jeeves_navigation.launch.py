@@ -29,7 +29,7 @@ def generate_launch_description():
 
     map_dir = LaunchConfiguration(
         "map",
-        default="/home/sandeep/Desktop/jeeves_humble_ws/upper_corridor.yaml"
+        default="/home/sandeep/Desktop/jeeves_humble_ws/upperfloor.yaml"
 #        default=os.path.join(
 #            get_package_share_directory("jeeves_navigation"), "maps", "jeeves_warehouse_navigation.yaml"
 #            get_package_share_directory("jeeves_navigation"), "maps", "my_map.yaml"
