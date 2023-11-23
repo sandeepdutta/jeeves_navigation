@@ -1,4 +1,4 @@
-image: upper_corridor.pgm
+image: upperfloor.pgm
 mode: trinary
 resolution: 0.05
 origin: [-2.14, -4.61, 0]
