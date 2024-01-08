@@ -1,0 +1,8 @@
+/imu_node:
+  ros__parameters:
+    ~device_address: 105
+    ~bus_id: 7
+    ~imu_frame: 'IMU_1'
+    ~imu_pub_topic: '/imu/data_raw'
+    ~publish_rate: 60
+
