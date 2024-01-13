@@ -1,0 +1,60 @@
+costmap:
+    ros__parameters:
+      update_frequency: 1.0
+      publish_frequency: 1.0
+      global_frame: map
+      robot_base_frame: base_link
+      use_sim_time: False
+      stand_alone: True
+      #robot_radius: 0.36
+      footprint: "[[0.05 0.225] [0.05 -0.225] [-0.4 -0.225] [-0.4 0.225]]"
+      resolution: 0.05
+      height : 10
+      width : 10
+      origin_x : -5.0
+      origin_y : -5.0
+      track_unknown_space: true
+      transform_tolerance: 3.2
+      plugins: ["obstacle_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: pointcloud
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "LaserScan"
+        pointcloud:
+          topic:  /zedm_top/zed_node/point_cloud/cloud_registered
+          min_obstacle_height: 0.1 
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "PointCloud2"
+      voxel_layer:
+        plugin: "nav2_costmap_2d::VoxelLayer"
+        enabled: True
+        publish_voxel_map: True
+        origin_z: 0.0
+        z_resolution: 0.05
+        z_voxels: 16
+        max_obstacle_height: 2.0
+        mark_threshold: 0
+        observation_sources: pointcloud
+        pointcloud:
+          topic: /zedm_top/zed_node/point_cloud/cloud_registered
+          min_obstacle_height: 0.1
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "PointCloud2"
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True 
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0
+        inflation_radius: 0.25
+      always_send_full_costmap: True
