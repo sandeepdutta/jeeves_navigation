@@ -87,6 +87,7 @@ def generate_launch_description():
     ld.add_action(declare_autostart_cmd)
     ld.add_action(declare_params_file_cmd)
     ld.add_action(declare_namespace_cmd)
+    #ld.add_action(ir_vslam)
     ld.add_action(costmap)
     ld.add_action(lc_manager)
 

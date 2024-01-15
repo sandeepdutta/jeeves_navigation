@@ -14,7 +14,7 @@ costmap:
       origin_x : -5.0
       origin_y : -5.0
       track_unknown_space: true
-      transform_tolerance: 3.2
+      transform_tolerance: 60.2
       plugins: ["obstacle_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -30,6 +30,7 @@ costmap:
           topic:  /zedm_top/zed_node/point_cloud/cloud_registered
           min_obstacle_height: 0.1 
           max_obstacle_height: 2.0
+          ostacle_max_range: 1.0
           clearing: True
           marking: True
           data_type: "PointCloud2"
