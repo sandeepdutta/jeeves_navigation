@@ -13,6 +13,7 @@ from launch_ros.descriptions import ComposableNode, ParameterFile
 
 def generate_launch_description():
     ir_vslam_launch_dir = os.path.join(get_package_share_directory("isaac_ros_visual_slam"), "launch")
+    pcl_to_scan_launch_dir = os.path.join(get_package_share_directory("pointcloud_to_laserscan"), "launch")
     jn_params_dir = os.path.join(get_package_share_directory("jeeves_navigation"),"params")
     use_respawn = LaunchConfiguration('use_respawn')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -43,6 +44,9 @@ def generate_launch_description():
     
     ir_vslam = IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(ir_vslam_launch_dir, "isaac_ros_visual_slam_zedm.launch.py"))
+            )
+    pcl_to_scan = IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(os.path.join(pcl_to_scan_launch_dir, "pointcloud_to_laserscan_rs.launch.py"))
             )
     p_file = os.path.join(jn_params_dir, 'jeeves_mapper.yaml')
     with open(p_file, 'r') as f:
@@ -88,6 +92,7 @@ def generate_launch_description():
     ld.add_action(declare_params_file_cmd)
     ld.add_action(declare_namespace_cmd)
     #ld.add_action(ir_vslam)
+    ld.add_action(pcl_to_scan)
     ld.add_action(costmap)
     ld.add_action(lc_manager)
 
