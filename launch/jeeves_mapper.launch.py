@@ -2,7 +2,8 @@ import os
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.launch_context import LaunchContext
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.actions import IncludeLaunchDescription, LogInfo, GroupAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
@@ -11,16 +12,23 @@ from launch.conditions import IfCondition,UnlessCondition
 from nav2_common.launch import RewrittenYaml
 from launch_ros.descriptions import ComposableNode, ParameterFile
 
+def get_map_gen(context):
+    return LaunchConfiguration('map_gen').perform(context) 
+
 def generate_launch_description():
     ir_vslam_launch_dir = os.path.join(get_package_share_directory("isaac_ros_visual_slam"), "launch")
     pcl_to_scan_launch_dir = os.path.join(get_package_share_directory("pointcloud_to_laserscan"), "launch")
     jn_params_dir = os.path.join(get_package_share_directory("jeeves_navigation"),"params")
+    map_gen = LaunchConfiguration("map_gen")
     use_respawn = LaunchConfiguration('use_respawn')
     use_sim_time = LaunchConfiguration('use_sim_time')
     autostart = LaunchConfiguration('autostart')
     params_file = LaunchConfiguration('params_file')
     namespace = LaunchConfiguration('namespace')
 
+    declare_use_respawn_cmd = DeclareLaunchArgument(
+        'map_gen', default_value='False',
+        description='Generate costmap or serve map. True : generate costmap, False : server map from yaml_filename')
     declare_use_respawn_cmd = DeclareLaunchArgument(
         'use_respawn', default_value='False',
         description='Whether to respawn if a node crashes. Applied when composition is disabled.')
@@ -50,30 +58,35 @@ def generate_launch_description():
             )
     p_file = os.path.join(jn_params_dir, 'jeeves_mapper.yaml')
     with open(p_file, 'r') as f:
-        params = yaml.safe_load(f)['costmap']['ros__parameters']
+        gen_params = yaml.safe_load(f)['costmap']['ros__parameters']
+        f.seek(0)
+        map_params = yaml.safe_load(f)['map_server']['ros__parameters']
     # Create our own temporary YAML files that include substitutions
     param_substitutions = {
         'use_sim_time': use_sim_time,
         'autostart': autostart}
-
-    configured_params = ParameterFile(
-        RewrittenYaml(
-            source_file=params_file,
-            root_key=namespace,
-            param_rewrites=param_substitutions,
-            convert_types=True),
-        allow_substs=True)
     
-    print("[Params]",params)
     costmap = Node (package='nav2_costmap_2d',
                     executable='nav2_costmap_2d',
-                    name='costmap',
+                    condition=IfCondition(map_gen),
+                    name='mapper',
                     namespace = namespace,
                     output='screen',
-                    parameters=[params],
+                    parameters=[gen_params],
                     respawn=use_respawn,
                     respawn_delay=2.0)
-    lc_manager = Node(
+    
+    map_server = Node (package='nav2_map_server',
+                       executable='map_server',
+                       condition=UnlessCondition(map_gen),
+                       name='mapper',
+                       namespace=namespace,
+                       output='screen',
+                       parameters=[map_params],
+                       respawn=use_respawn,
+                       respawn_delay=2.0)
+    
+    lc_cm_manager = Node(
                 package='nav2_lifecycle_manager',
                 executable='lifecycle_manager',
                 name='lifecycle_manager_navigation',
@@ -82,7 +95,7 @@ def generate_launch_description():
                 arguments=['--ros-args', '--log-level', 'info'],
                 parameters=[{'use_sim_time': use_sim_time},
                             {'autostart': autostart},
-                            {'node_names': ['costmap']}])
+                            {'node_names': ['mapper']}])
     
     # Create the launch description and populate
     ld = LaunchDescription()
@@ -94,6 +107,7 @@ def generate_launch_description():
     #ld.add_action(ir_vslam)
     ld.add_action(pcl_to_scan)
     ld.add_action(costmap)
-    ld.add_action(lc_manager)
+    ld.add_action(map_server)
+    ld.add_action(lc_cm_manager)
 
     return ld
