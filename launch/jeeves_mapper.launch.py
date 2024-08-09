@@ -58,6 +58,7 @@ def generate_launch_description():
             )
     p_file = os.path.join(jn_params_dir, 'jeeves_mapper.yaml')
     with open(p_file, 'r') as f:
+    #    gen_params = yaml.safe_load(f)['local_costmap']['ros__parameters']
         gen_params = yaml.safe_load(f)['costmap']['ros__parameters']
         f.seek(0)
         map_params = yaml.safe_load(f)['map_server']['ros__parameters']
@@ -89,8 +90,9 @@ def generate_launch_description():
     lc_cm_manager = Node(
                 package='nav2_lifecycle_manager',
                 executable='lifecycle_manager',
-                name='lifecycle_manager_navigation',
+                name='lifecycle_manager_mapper',
                 namespace=namespace,
+                condition=IfCondition(map_gen),
                 output='screen',
                 arguments=['--ros-args', '--log-level', 'info'],
                 parameters=[{'use_sim_time': use_sim_time},
