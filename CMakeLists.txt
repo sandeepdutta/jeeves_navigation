@@ -6,7 +6,6 @@ find_package(ament_cmake REQUIRED)
 install(DIRECTORY
   launch
   params
-  maps
   rviz2
   DESTINATION share/${PROJECT_NAME})
 
