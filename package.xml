@@ -46,8 +46,8 @@
   <exec_depend>nav2_voxel_grid</exec_depend>
   <exec_depend>nav2_controller</exec_depend>
   <exec_depend>nav2_waypoint_follower</exec_depend>
-
-
+  <exec_depend>jeeves_msgs</exec_depend>
+  <exec_depend>behaviortree_cpp_v3</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>
