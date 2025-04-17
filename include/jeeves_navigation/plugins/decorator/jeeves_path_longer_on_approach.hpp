@@ -57,6 +57,9 @@ public:
       BT::InputPort<double>(
         "length_factor", 2.0,
         "Length multiplication factor to check if the path is significantly longer"),
+      BT::InputPort<double>(
+        "min_distance_to_goal", 2.0,
+        "Minimum distance to the goal to check if the path is significantly longer")
     };
   }
 
@@ -99,11 +102,22 @@ private:
     nav_msgs::msg::Path & old_path,
     double & length_factor);
 
+  /**
+   * @brief Checks if the robot is too close to the goal
+   * @param new_path new path to the goal
+   * @param min_distance_to_goal minimum distance to the goal
+   * @return whether the robot is too close to the goal
+   */
+  bool isTooCloseToGoal(
+    nav_msgs::msg::Path & new_path,
+    double & min_distance_to_goal);
+
 private:
   nav_msgs::msg::Path new_path_;
   nav_msgs::msg::Path old_path_;
   double prox_len_ = std::numeric_limits<double>::max();
   double length_factor_ = std::numeric_limits<double>::max();
+  double min_distance_to_goal_ = std::numeric_limits<double>::max();
   rclcpp::Node::SharedPtr node_;
   bool first_time_ = true;
 };

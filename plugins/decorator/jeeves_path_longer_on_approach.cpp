@@ -56,12 +56,20 @@ bool JeevesPathLongerOnApproach::isNewPathLonger(
          	length_factor * nav2_util::geometry_utils::calculate_path_length(old_path, 0);
 }
 
+bool JeevesPathLongerOnApproach::isTooCloseToGoal(
+  	nav_msgs::msg::Path & new_path,
+  	double & min_distance_to_goal)
+{
+  	return nav2_util::geometry_utils::calculate_path_length(new_path, 0) < min_distance_to_goal;
+}
+
 inline BT::NodeStatus JeevesPathLongerOnApproach::tick()
 {
   
 	getInput("path", new_path_);
-  	getInput("prox_length", prox_len_);
+  	getInput("prox_len", prox_len_);
   	getInput("length_factor", length_factor_);
+	getInput("min_distance_to_goal", min_distance_to_goal_);
 
   	if (first_time_ == false) {
     	if (old_path_.poses.empty() || new_path_.poses.empty() ||
@@ -78,8 +86,9 @@ inline BT::NodeStatus JeevesPathLongerOnApproach::tick()
   	bool is_robot_in_goal_proximity = isRobotInGoalProximity(old_path_, prox_len_);
   	bool is_new_path_longer = isNewPathLonger(new_path_, old_path_, length_factor_);
   	bool is_first_time = first_time_;
+	bool is_too_close_to_goal = isTooCloseToGoal(new_path_, min_distance_to_goal_);
 
-  	if (is_path_updated && is_robot_in_goal_proximity && is_new_path_longer && !is_first_time) {
+  	if (is_path_updated && is_robot_in_goal_proximity && is_new_path_longer && !is_first_time && !is_too_close_to_goal) {
   		const BT::NodeStatus child_state = child_node_->executeTick();
 		RCLCPP_INFO(node_->get_logger(), "path longer on approach ticked child_state: %s", child_state == BT::NodeStatus::RUNNING ? "RUNNING" : 
 															child_state == BT::NodeStatus::SUCCESS ? "SUCCESS" : 
@@ -97,6 +106,11 @@ inline BT::NodeStatus JeevesPathLongerOnApproach::tick()
   				return BT::NodeStatus::FAILURE;
   		}
   	}
+	RCLCPP_DEBUG(node_->get_logger(), "path updated ? %d , old path length: %f , new path length: %f , goal proximity: %f , length factor: %f , min distance to goal: %f", 
+									is_path_updated, 
+									nav2_util::geometry_utils::calculate_path_length(old_path_, 0), 
+									nav2_util::geometry_utils::calculate_path_length(new_path_, 0), 
+									prox_len_, length_factor_, min_distance_to_goal_);
   	old_path_ = new_path_;
   	first_time_ = false;
   	return BT::NodeStatus::SUCCESS;
