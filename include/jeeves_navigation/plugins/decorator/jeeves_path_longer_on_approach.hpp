@@ -80,15 +80,6 @@ private:
     nav_msgs::msg::Path & new_path,
     nav_msgs::msg::Path & old_path);
 
-  /**
-   * @brief Checks if the robot is in the goal proximity
-   * @param old_path current path to the goal
-   * @param prox_leng proximity length from the goal
-   * @return whether the robot is in the goal proximity
-   */
-  bool isRobotInGoalProximity(
-    nav_msgs::msg::Path & old_path,
-    double & prox_leng);
 
   /**
    * @brief Checks if the new path is longer
@@ -102,22 +93,12 @@ private:
     nav_msgs::msg::Path & old_path,
     double & length_factor);
 
-  /**
-   * @brief Checks if the robot is too close to the goal
-   * @param new_path new path to the goal
-   * @param min_distance_to_goal minimum distance to the goal
-   * @return whether the robot is too close to the goal
-   */
-  bool isTooCloseToGoal(
-    nav_msgs::msg::Path & new_path,
-    double & min_distance_to_goal);
-
 private:
   nav_msgs::msg::Path new_path_;
   nav_msgs::msg::Path old_path_;
-  double prox_len_ = std::numeric_limits<double>::max();
+
   double length_factor_ = std::numeric_limits<double>::max();
-  double min_distance_to_goal_ = std::numeric_limits<double>::max();
+
   rclcpp::Node::SharedPtr node_;
   bool first_time_ = true;
 };
