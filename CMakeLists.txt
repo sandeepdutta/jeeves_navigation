@@ -11,7 +11,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
-find_package(behaviortree_cpp_v3 REQUIRED)
+find_package(behaviortree_cpp REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -19,6 +19,11 @@ find_package(std_srvs REQUIRED)
 find_package(nav2_util REQUIRED)
 find_package(jeeves_msgs REQUIRED)
 find_package(nav2_behavior_tree REQUIRED)
+find_package(nav2_core REQUIRED)
+find_package(nav2_costmap_2d REQUIRED)
+find_package(pluginlib REQUIRED)
+find_package(tf2_sensor_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
 
 include_directories(
   include
@@ -32,7 +37,7 @@ set(dependencies
   sensor_msgs
   nav2_msgs
   nav_msgs
-  behaviortree_cpp_v3
+  behaviortree_cpp
   tf2
   tf2_ros
   tf2_geometry_msgs
@@ -64,10 +69,145 @@ install(TARGETS ${plugin_libs}
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin)
 
+# Theta* global planner plugin (formerly the jeeves_theta_star_planner package).
+# The library keeps its old name so the pluginlib class
+# "jeeves_theta_star_planner/ThetaStarPlanner" in nav2.yaml still resolves.
+set(theta_star_dependencies
+  builtin_interfaces
+  nav2_core
+  nav2_costmap_2d
+  nav2_msgs
+  nav2_util
+  pluginlib
+  rclcpp
+  rclcpp_action
+  rclcpp_lifecycle
+  tf2_ros
+)
+
+add_library(jeeves_theta_star_planner SHARED
+  jeeves_theta_star_planner/src/theta_star.cpp
+  jeeves_theta_star_planner/src/theta_star_planner.cpp
+)
+target_include_directories(jeeves_theta_star_planner PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/jeeves_theta_star_planner/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(jeeves_theta_star_planner ${theta_star_dependencies})
+target_compile_options(jeeves_theta_star_planner PRIVATE -O3)
+target_compile_definitions(jeeves_theta_star_planner PUBLIC "PLUGINLIB_DISABLE_BOOST_FUNCTIONS")
+
+pluginlib_export_plugin_description_file(nav2_core jeeves_theta_star_planner/theta_star_planner.xml)
+
+install(TARGETS jeeves_theta_star_planner
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+
+install(DIRECTORY jeeves_theta_star_planner/include/
+  DESTINATION include/)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_theta_star jeeves_theta_star_planner/test/test_theta_star.cpp)
+  ament_target_dependencies(test_theta_star ${theta_star_dependencies})
+  target_link_libraries(test_theta_star jeeves_theta_star_planner)
+endif()
+
+# Temporal decay obstacle costmap layer (formerly the temporal_decay_obstacle_layer
+# package). The library keeps its old name so plugins.xml and the
+# "temporal_decay_obstacle_layer::TemporalObstacleLayer" entry in nav2.yaml still resolve.
+set(temporal_decay_dependencies
+  nav2_costmap_2d
+  rclcpp
+  sensor_msgs
+  pluginlib
+  geometry_msgs
+  tf2_geometry_msgs
+  tf2_sensor_msgs
+)
+
+add_library(temporal_decay_obstacle_layer_lib SHARED
+  temporal_decay_obstacle_layer/src/temporal_obstacle_layer.cpp
+)
+target_include_directories(temporal_decay_obstacle_layer_lib PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/temporal_decay_obstacle_layer/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(temporal_decay_obstacle_layer_lib ${temporal_decay_dependencies})
+target_compile_options(temporal_decay_obstacle_layer_lib PRIVATE -O3 -march=native)
+
+pluginlib_export_plugin_description_file(nav2_costmap_2d temporal_decay_obstacle_layer/plugins.xml)
+
+install(TARGETS temporal_decay_obstacle_layer_lib
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+
+install(DIRECTORY temporal_decay_obstacle_layer/include/
+  DESTINATION include/)
+
+install(DIRECTORY temporal_decay_obstacle_layer/config/
+  DESTINATION share/${PROJECT_NAME}/temporal_decay_obstacle_layer/config)
+
+if(BUILD_TESTING)
+  ament_add_gtest(test_temporal_obstacle_layer
+    temporal_decay_obstacle_layer/test/test_temporal_obstacle_layer.cpp)
+  target_link_libraries(test_temporal_obstacle_layer temporal_decay_obstacle_layer_lib)
+endif()
+
+# NavFn global planner plugin with path caching (formerly the jeeves_navfn_planner
+# package). The library keeps its old name so the pluginlib class
+# "jeeves_navfn_planner/NavfnPlanner" in nav2.yaml still resolves.
+set(navfn_dependencies
+  rclcpp
+  rclcpp_action
+  rclcpp_lifecycle
+  std_msgs
+  visualization_msgs
+  nav2_util
+  nav2_msgs
+  nav_msgs
+  geometry_msgs
+  builtin_interfaces
+  tf2_ros
+  nav2_costmap_2d
+  nav2_core
+  pluginlib
+)
+
+add_library(jeeves_navfn_planner SHARED
+  jeeves_navfn_planner/src/navfn_planner.cpp
+  jeeves_navfn_planner/src/navfn.cpp
+)
+target_include_directories(jeeves_navfn_planner PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/jeeves_navfn_planner/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(jeeves_navfn_planner ${navfn_dependencies})
+
+pluginlib_export_plugin_description_file(nav2_core jeeves_navfn_planner/global_planner_plugin.xml)
+
+install(TARGETS jeeves_navfn_planner
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+
+install(DIRECTORY jeeves_navfn_planner/include/
+  DESTINATION include/)
+
+if(BUILD_TESTING)
+  foreach(navfn_test test_dynamic_parameters test_path_caching)
+    ament_add_gtest(${navfn_test} jeeves_navfn_planner/test/${navfn_test}.cpp)
+    ament_target_dependencies(${navfn_test} ${navfn_dependencies})
+    target_link_libraries(${navfn_test} jeeves_navfn_planner)
+  endforeach()
+endif()
+
 install(DIRECTORY
   launch
   params
   rviz2
   DESTINATION share/${PROJECT_NAME})
 
+ament_export_include_directories(include)
+ament_export_libraries(jeeves_theta_star_planner temporal_decay_obstacle_layer_lib jeeves_navfn_planner)
+ament_export_dependencies(${theta_star_dependencies} ${temporal_decay_dependencies} ${navfn_dependencies})
 ament_package()

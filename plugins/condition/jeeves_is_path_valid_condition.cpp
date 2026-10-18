@@ -36,15 +36,17 @@ BT::NodeStatus JeevesIsPathValidCondition::tick()
 {
   // first check if goal updated condition is true, if so, 
   // then we should return failure immediately without calling the service
+  // Only one of "goals" (NavigateThroughPoses) / "goal" (NavigateToPose) is on the
+  // blackboard; a missing key leaves the value unchanged, so the result is ignored.
   if (status() == BT::NodeStatus::IDLE) {
-    config().blackboard->get<std::vector<geometry_msgs::msg::PoseStamped>>("goals", goals_);
-    config().blackboard->get<geometry_msgs::msg::PoseStamped>("goal", goal_);
+    (void)config().blackboard->get<std::vector<geometry_msgs::msg::PoseStamped>>("goals", goals_);
+    (void)config().blackboard->get<geometry_msgs::msg::PoseStamped>("goal", goal_);
     return BT::NodeStatus::FAILURE;
   }
   std::vector<geometry_msgs::msg::PoseStamped> current_goals;
-  config().blackboard->get<std::vector<geometry_msgs::msg::PoseStamped>>("goals", current_goals);
+  (void)config().blackboard->get<std::vector<geometry_msgs::msg::PoseStamped>>("goals", current_goals);
   geometry_msgs::msg::PoseStamped current_goal;
-  config().blackboard->get<geometry_msgs::msg::PoseStamped>("goal", current_goal);
+  (void)config().blackboard->get<geometry_msgs::msg::PoseStamped>("goal", current_goal);
   // goal has changed
   if (goal_ != current_goal || goals_ != current_goals) {
     goal_ = current_goal;
@@ -72,7 +74,7 @@ BT::NodeStatus JeevesIsPathValidCondition::tick()
 
 }  // namespace nav2_behavior_tree
 
-#include "behaviortree_cpp_v3/bt_factory.h"
+#include "behaviortree_cpp/bt_factory.h"
 BT_REGISTER_NODES(factory)
 {
   factory.registerNodeType<nav2_behavior_tree::JeevesIsPathValidCondition>("JeevesIsPathValid");

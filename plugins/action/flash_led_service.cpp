@@ -30,7 +30,7 @@ namespace jeeves_navigation
     	callback_group_ = node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive,false);
     	callback_group_executor_.add_callback_group(callback_group_, node_->get_node_base_interface());
 		getInput("service_name", service_name_);
-		service_client_ = node_->create_client<jeeves_msgs::srv::LedSet>(service_name_, rclcpp::ServicesQoS().get_rmw_qos_profile(), callback_group_);
+		service_client_ = node_->create_client<jeeves_msgs::srv::LedSet>(service_name_, rclcpp::ServicesQoS(), callback_group_);
 		wait_for_service_timeout_ = config().blackboard->template get<std::chrono::milliseconds>("wait_for_service_timeout");
 		if (!service_client_->wait_for_service(wait_for_service_timeout_)) {
 			RCLCPP_ERROR(node_->get_logger(), "Service %s not available after waiting for %.2fs", service_name_.c_str(), wait_for_service_timeout_.count() / 1000.0);
@@ -56,7 +56,7 @@ namespace jeeves_navigation
 	}
 }  // namespace jeeves_navigation
 
-#include "behaviortree_cpp_v3/bt_factory.h"
+#include "behaviortree_cpp/bt_factory.h"
 BT_REGISTER_NODES(factory)
 {
   	factory.registerNodeType<jeeves_navigation::FlashLedsService>("FlashLeds");

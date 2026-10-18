@@ -18,7 +18,7 @@
 #include <string>
 #include "nav2_util/node_utils.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "behaviortree_cpp_v3/action_node.h"
+#include "behaviortree_cpp/action_node.h"
 #include "jeeves_msgs/srv/led_set.hpp"
 
 namespace jeeves_navigation
@@ -31,7 +31,7 @@ namespace jeeves_navigation
 	{
 	public:
 	  	/**
-	   	* @brief A constructor for BT::#include "behaviortree_cpp_v3/action_node.h"
+	   	* @brief A constructor for BT::#include "behaviortree_cpp/action_node.h"
 	   	* @param service_node_name Service name this node creates a client for
 	   	* @param conf BT node configuration
 	   	*/
