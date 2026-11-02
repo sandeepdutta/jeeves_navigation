@@ -80,7 +80,7 @@ Visualization Manager:
         Expand Joint Details: false
         Expand Link Details: false
         Expand Tree: false
-        Left_Wheel_1:
+        Left_wheel_link_1:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -91,7 +91,7 @@ Visualization Manager:
           Show Trail: false
           Value: true
         Link Tree Style: Links in Alphabetic Order
-        Right_Wheel_1:
+        Right_wheel_link_1:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -144,11 +144,11 @@ Visualization Manager:
           Value: true
         Caster_Wheel_1:
           Value: true
-        Left_Wheel_1:
+        Left_wheel_link_1:
           Value: true
         Lidar_1:
           Value: true
-        Right_Wheel_1:
+        Right_wheel_link_1:
           Value: true
         base_link:
           Value: true
@@ -195,12 +195,12 @@ Visualization Manager:
               Caster_Swivel_1:
                 Caster_Wheel_1:
                   {}
-              Left_Wheel_1:
+              Left_wheel_link_1:
                 {}
               Lidar_1:
                 velodyne:
                   {}
-              Right_Wheel_1:
+              Right_wheel_link_1:
                 {}
       Update Interval: 0
       Value: true
