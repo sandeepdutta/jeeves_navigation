@@ -1,10 +1,25 @@
 /*
  * Temporal Obstacle Layer
+ *
+ * 2026-11-16 rewrite of the decay. The first version kept birth times by cell index, but a
+ * rolling-window costmap shifts its cells whenever the robot moves (updateOrigin), so a mark kept
+ * its LETHAL value at a new index with no birth time and never decayed, while the stale birth time
+ * cleared whatever had moved into the old index. It also marked cells itself in updateCosts after
+ * the parent had already marked them (without birth times) in updateBounds, and widened its update
+ * bounds with cell indices in world-coordinate variables that were then dropped. A false top-ToF
+ * blob marked once (18:30:27) was still lethal 48 s later and failed a goal (bag
+ * bags_keep/stuck_false_obstacle_2026_11_16-1831).
+ *
+ * Now: birth times are keyed by world-anchored cell; after the parent's updateBounds (scroll,
+ * raytrace, mark) every cell marked this cycle gets a fresh birth time, every other lethal cell
+ * without one starts its clock now, and lethal cells older than max_obstacle_age are cleared, with
+ * the update bounds widened in world coordinates so the master costmap sees the change.
  */
 
 #include "temporal_decay_obstacle_layer/temporal_obstacle_layer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,9 +32,7 @@ PLUGINLIB_EXPORT_CLASS(
   temporal_decay_obstacle_layer::TemporalObstacleLayer,
   nav2_costmap_2d::Layer)
 
-using nav2_costmap_2d::NO_INFORMATION;
 using nav2_costmap_2d::LETHAL_OBSTACLE;
-using nav2_costmap_2d::FREE_SPACE;
 
 namespace temporal_decay_obstacle_layer {
 
@@ -28,180 +41,134 @@ TemporalObstacleLayer::TemporalObstacleLayer() {}
 TemporalObstacleLayer::~TemporalObstacleLayer() {}
 
 void TemporalObstacleLayer::onInitialize() {
-  // Call parent initialization
   ObstacleLayer::onInitialize();
 
-  // Get clock from the node
   auto node = node_.lock();
   if (!node) {
     throw std::runtime_error{"Failed to lock node"};
   }
   clock_ = node->get_clock();
 
-  // Declare and get temporal parameters
   declareParameter("max_obstacle_age", rclcpp::ParameterValue(2.0));
-
-  double max_age;
-  node->get_parameter(name_ + "." + "max_obstacle_age", max_age);
-  max_obstacle_age_seconds_ = max_age;
+  node->get_parameter(name_ + "." + "max_obstacle_age", max_obstacle_age_seconds_);
 
   RCLCPP_INFO(
-    logger_,
-    "TemporalObstacleLayer initialized with max_obstacle_age=%.2f seconds",
-    max_obstacle_age_seconds_);
+    logger_, "TemporalObstacleLayer %s: max_obstacle_age=%.2f s (world-anchored decay)",
+    name_.c_str(), max_obstacle_age_seconds_);
 }
 
 void TemporalObstacleLayer::reset() {
-  // Call parent reset
   ObstacleLayer::reset();
-
-  // Clear our tracking map
   obstacle_birth_time_.clear();
-
-  RCLCPP_DEBUG(logger_, "TemporalObstacleLayer reset");
 }
 
-void TemporalObstacleLayer::updateCosts(
-  nav2_costmap_2d::Costmap2D & master_grid,
-  int min_i, int min_j, int max_i, int max_j) {
-  rclcpp::Time now = clock_->now();
-  double tmp_min_x = min_i;
-  double tmp_min_y = min_j;
-  double tmp_max_x = max_i;
-  double tmp_max_y = max_j;
+int64_t TemporalObstacleLayer::cellKey(unsigned int mx, unsigned int my) const {
+  // updateOrigin moves the origin by whole cells, so origin / resolution keeps its fraction and
+  // its rounding is a stable offset between map cells and world-anchored cells.
+  const int64_t gx = static_cast<int64_t>(mx) + std::llround(origin_x_ / resolution_);
+  const int64_t gy = static_cast<int64_t>(my) + std::llround(origin_y_ / resolution_);
+  return (gx << 32) ^ (gy & 0xffffffffLL);
+}
 
-  // Step 1: Apply temporal decay - clear old obstacles
-  decayObstacles(&tmp_min_x, &tmp_min_y, &tmp_max_x, &tmp_max_y);
+bool TemporalObstacleLayer::keyToMap(int64_t key, unsigned int & mx, unsigned int & my) const {
+  const int64_t gx = key >> 32;
+  const int64_t gy = static_cast<int32_t>(key & 0xffffffffLL);
+  const int64_t x = gx - std::llround(origin_x_ / resolution_);
+  const int64_t y = gy - std::llround(origin_y_ / resolution_);
+  if (x < 0 || y < 0 || x >= static_cast<int64_t>(size_x_) || y >= static_cast<int64_t>(size_y_)) {
+    return false;
+  }
+  mx = static_cast<unsigned int>(x);
+  my = static_cast<unsigned int>(y);
+  return true;
+}
 
-  // Step 2: Get marking observations and process them
-  std::vector<nav2_costmap_2d::Observation> marking_observations;
-  getMarkingObservations(marking_observations);
+void TemporalObstacleLayer::updateBounds(
+  double robot_x, double robot_y, double robot_yaw,
+  double * min_x, double * min_y, double * max_x, double * max_y)
+{
+  // Parent: scroll the window, raytrace the clearing observations, mark the marking observations.
+  ObstacleLayer::updateBounds(robot_x, robot_y, robot_yaw, min_x, min_y, max_x, max_y);
+  if (!enabled_ || max_obstacle_age_seconds_ <= 0.0) {
+    return;
+  }
+  std::lock_guard<Costmap2D::mutex_t> guard(*getMutex());
+  const rclcpp::Time now = clock_->now();
 
-  unsigned char * costmap = getCharMap();
-
-  // Process each marking observation
-  for (const auto & obs : marking_observations) {
-    const sensor_msgs::msg::PointCloud2 & cloud = *(obs.cloud_);
-
-    // Get sensor origin in map coords
+  // 1. Fresh birth time for every cell the parent marked this cycle (same filters as
+  //    ObstacleLayer::updateBounds, so a continuously seen obstacle never expires).
+  std::vector<nav2_costmap_2d::Observation> observations;
+  getMarkingObservations(observations);
+  for (const auto & obs : observations) {
     unsigned int x0, y0;
     if (!worldToMap(obs.origin_.x, obs.origin_.y, x0, y0)) {
       continue;
     }
-
-    // Set up iterators
-    sensor_msgs::PointCloud2ConstIterator<float> iter_x(cloud, "x");
-    sensor_msgs::PointCloud2ConstIterator<float> iter_y(cloud, "y");
-    sensor_msgs::PointCloud2ConstIterator<float> iter_z(cloud, "z");
-
     const unsigned int max_range_cells = cellDistance(obs.obstacle_max_range_);
     const unsigned int min_range_cells = cellDistance(obs.obstacle_min_range_);
-    const double min_obstacle_height = min_obstacle_height_;
-    const double max_obstacle_height = max_obstacle_height_;
-
-    // Process each point
+    sensor_msgs::PointCloud2ConstIterator<float> iter_x(*obs.cloud_, "x");
+    sensor_msgs::PointCloud2ConstIterator<float> iter_y(*obs.cloud_, "y");
+    sensor_msgs::PointCloud2ConstIterator<float> iter_z(*obs.cloud_, "z");
     for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z) {
-      double px = *iter_x, py = *iter_y, pz = *iter_z;
-
-      if (pz < min_obstacle_height || pz > max_obstacle_height) {
+      const double px = *iter_x, py = *iter_y, pz = *iter_z;
+      if (pz < min_obstacle_height_ || pz > max_obstacle_height_) {
         continue;
       }
-
       unsigned int mx, my;
       if (!worldToMap(px, py, mx, my)) {
         continue;
       }
-
+      const double wdx = px - obs.origin_.x, wdy = py - obs.origin_.y;
+      const double world_dist_sq = wdx * wdx + wdy * wdy;
+      if (world_dist_sq > obs.obstacle_max_range_ * obs.obstacle_max_range_ ||
+        world_dist_sq < obs.obstacle_min_range_ * obs.obstacle_min_range_)
+      {
+        continue;
+      }
       const int dx = static_cast<int>(mx) - static_cast<int>(x0);
       const int dy = static_cast<int>(my) - static_cast<int>(y0);
       const unsigned int dist = static_cast<unsigned int>(
         std::hypot(static_cast<double>(dx), static_cast<double>(dy)));
-
       if (dist > max_range_cells || dist < min_range_cells) {
         continue;
       }
-
-      unsigned int cell_index = getIndex(mx, my);
-      markObstacleCell(cell_index, now);
-
-      double wx, wy;
-      mapToWorld(mx, my, wx, wy);
-      tmp_min_x = std::min(wx, tmp_min_x);
-      tmp_min_y = std::min(wy, tmp_min_y);
-      tmp_max_x = std::max(wx, tmp_max_x);
-      tmp_max_y = std::max(wy, tmp_max_y);
+      obstacle_birth_time_[cellKey(mx, my)] = now;
     }
   }
 
-  // Call parent to handle clearing observations (raytracing) only
-  // Parent will use our tracking info to avoid clearing obstacles within temporal window
-  ObstacleLayer::updateCosts(master_grid, min_i, min_j, max_i, max_j);
-}
-
-void TemporalObstacleLayer::markObstacleCell(
-  unsigned int cell_index,
-  const rclcpp::Time & now) {
-  unsigned char * costmap = getCharMap();
-  costmap[cell_index] = LETHAL_OBSTACLE;
-  obstacle_birth_time_[cell_index] = now;
-}
-
-bool TemporalObstacleLayer::shouldClearCell(
-  unsigned int cell_index,
-  const rclcpp::Time & now) {
-  auto it = obstacle_birth_time_.find(cell_index);
-  if (it == obstacle_birth_time_.end()) {
-    return true;
-  }
-
-  double age = (now - it->second).seconds();
-  return (max_obstacle_age_seconds_ > 0.0) && (age > max_obstacle_age_seconds_);
-}
-
-void TemporalObstacleLayer::decayObstacles(
-  double * min_x, double * min_y, double * max_x, double * max_y) {
-  if (max_obstacle_age_seconds_ <= 0.0) {
-    // Temporal decay disabled
-    return;
-  }
-
-  rclcpp::Time now = clock_->now();
-  unsigned char * costmap = getCharMap();
-
-  std::vector<unsigned int> cells_to_clear;
-
-  // Check all tracked obstacles
-  for (auto & [cell_index, birth_time] : obstacle_birth_time_) {
-    double age = (now - birth_time).seconds();
-    if (age > max_obstacle_age_seconds_) {
-      cells_to_clear.push_back(cell_index);
+  // 2. Drop entries that left the window or whose cell is no longer lethal (raytraced free).
+  for (auto it = obstacle_birth_time_.begin(); it != obstacle_birth_time_.end(); ) {
+    unsigned int mx, my;
+    if (!keyToMap(it->first, mx, my) || costmap_[getIndex(mx, my)] != LETHAL_OBSTACLE) {
+      it = obstacle_birth_time_.erase(it);
+    } else {
+      ++it;
     }
   }
 
-  // Clear aged obstacles
-  for (unsigned int cell_index : cells_to_clear) {
-    if (costmap[cell_index] == LETHAL_OBSTACLE) {
-      costmap[cell_index] = NO_INFORMATION;
-
-      // Update bounds
-      unsigned int x, y;
-      indexToCells(cell_index, x, y);
-      double wx, wy;
-      mapToWorld(x, y, wx, wy);
-      *min_x = std::min(wx, *min_x);
-      *min_y = std::min(wy, *min_y);
-      *max_x = std::max(wx, *max_x);
-      *max_y = std::max(wy, *max_y);
+  // 3. Every lethal cell has a birth time (a mark without one starts its clock now); clear the
+  //    ones older than max_obstacle_age and widen the bounds so the master costmap is updated.
+  size_t cleared = 0;
+  for (unsigned int my = 0; my < size_y_; ++my) {
+    for (unsigned int mx = 0; mx < size_x_; ++mx) {
+      const unsigned int index = getIndex(mx, my);
+      if (costmap_[index] != LETHAL_OBSTACLE) {
+        continue;
+      }
+      auto ins = obstacle_birth_time_.emplace(cellKey(mx, my), now);
+      if ((now - ins.first->second).seconds() > max_obstacle_age_seconds_) {
+        costmap_[index] = default_value_;
+        obstacle_birth_time_.erase(ins.first);
+        double wx, wy;
+        mapToWorld(mx, my, wx, wy);
+        touch(wx, wy, min_x, min_y, max_x, max_y);
+        ++cleared;
+      }
     }
-
-    obstacle_birth_time_.erase(cell_index);
   }
-
-  if (!cells_to_clear.empty()) {
-    RCLCPP_DEBUG(
-      logger_,
-      "Decayed %lu obstacles due to age exceeding %.2f seconds",
-      cells_to_clear.size(), max_obstacle_age_seconds_);
+  if (cleared) {
+    RCLCPP_DEBUG(logger_, "%s: decayed %zu cells older than %.2f s", name_.c_str(), cleared,
+      max_obstacle_age_seconds_);
   }
 }
 

@@ -152,6 +152,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_temporal_obstacle_layer
     temporal_decay_obstacle_layer/test/test_temporal_obstacle_layer.cpp)
   target_link_libraries(test_temporal_obstacle_layer temporal_decay_obstacle_layer_lib)
+  find_package(nav2_util REQUIRED)
+  find_package(tf2_ros REQUIRED)
+  ament_target_dependencies(test_temporal_obstacle_layer nav2_costmap_2d nav2_util rclcpp sensor_msgs tf2_ros)
 endif()
 
 # NavFn global planner plugin with path caching (formerly the jeeves_navfn_planner

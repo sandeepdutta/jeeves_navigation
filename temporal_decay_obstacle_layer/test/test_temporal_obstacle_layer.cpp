@@ -1,224 +1,147 @@
-#include <gtest/gtest.h>
-#include <memory>
+// Behaviour tests for TemporalObstacleLayer in a rolling-window LayeredCostmap (as the local
+// costmap uses it). The 2026-11-16 regression: marks made while the robot moved never decayed,
+// because birth times were keyed by cell index and the window scrolls.
 
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "nav2_costmap_2d/cost_values.hpp"
+#include "nav2_costmap_2d/layered_costmap.hpp"
+#include "nav2_costmap_2d/observation.hpp"
+#include "nav2_util/lifecycle_node.hpp"
+#include "sensor_msgs/point_cloud2_iterator.hpp"
+#include "tf2_ros/buffer.h"
 #include "temporal_decay_obstacle_layer/temporal_obstacle_layer.hpp"
 
-using namespace temporal_decay_obstacle_layer;
+using temporal_decay_obstacle_layer::TemporalObstacleLayer;
+using nav2_costmap_2d::LETHAL_OBSTACLE;
 
-/**
- * @brief Basic test suite for TemporalObstacleLayer
- *
- * Tests core functionality:
- * - Layer instantiation
- * - Layer inheritance from ObstacleLayer
- * - Layer destruction
- */
-class TemporalObstacleLayerTest : public ::testing::Test {
-protected:
-  void SetUp() override {
-    layer_ = std::make_unique<TemporalObstacleLayer>();
-  }
+namespace
+{
+constexpr double kAge = 0.3;   // max_obstacle_age for the tests (s)
+// Test points sit at cell centres (5 cm cells, origins on the 5 cm grid): a point on a cell edge
+// can look up the neighbouring cell after the window shifts (2.9 / 0.05 = 57.999...).
 
-  void TearDown() override {
-    layer_.reset();
-  }
-
-  std::unique_ptr<TemporalObstacleLayer> layer_;
+struct RclCpp
+{
+  RclCpp() {rclcpp::init(0, nullptr);}
+  ~RclCpp() {rclcpp::shutdown();}
 };
+RclCpp g_rclcpp;
 
-/**
- * @test Test that TemporalObstacleLayer can be instantiated
- */
-TEST_F(TemporalObstacleLayerTest, ConstructorDoesNotThrow) {
-  EXPECT_NO_THROW({
-    TemporalObstacleLayer layer;
-  });
-}
+void sleepFor(double s) {std::this_thread::sleep_for(std::chrono::duration<double>(s));}
 
-/**
- * @test Test that layer object is valid after construction
- */
-TEST_F(TemporalObstacleLayerTest, LayerIsValid) {
-  EXPECT_NE(layer_.get(), nullptr);
-}
-
-/**
- * @test Test that multiple instances can be created
- */
-TEST_F(TemporalObstacleLayerTest, MultipleInstancesCreatable) {
-  auto layer1 = std::make_unique<TemporalObstacleLayer>();
-  auto layer2 = std::make_unique<TemporalObstacleLayer>();
-  auto layer3 = std::make_unique<TemporalObstacleLayer>();
-
-  EXPECT_NE(layer1.get(), nullptr);
-  EXPECT_NE(layer2.get(), nullptr);
-  EXPECT_NE(layer3.get(), nullptr);
-  EXPECT_NE(layer1.get(), layer2.get());
-  EXPECT_NE(layer2.get(), layer3.get());
-}
-
-/**
- * @test Test that destructor is safe
- */
-TEST_F(TemporalObstacleLayerTest, DestructorIsSafe) {
+class Fixture : public ::testing::Test
+{
+protected:
+  void SetUp() override
   {
-    auto temp_layer = std::make_unique<TemporalObstacleLayer>();
-    // Destructor should be called here without throwing
-  }
-  EXPECT_TRUE(true);  // If we get here, no exception was thrown
-}
-
-/**
- * @test Test layer inherits from Nav2 ObstacleLayer
- */
-TEST_F(TemporalObstacleLayerTest, InheritsFromObstacleLayer) {
-  // Check that layer can be cast to ObstacleLayer
-  nav2_costmap_2d::ObstacleLayer * obstacle_layer =
-    dynamic_cast<nav2_costmap_2d::ObstacleLayer *>(layer_.get());
-
-  EXPECT_NE(obstacle_layer, nullptr);
-}
-
-/**
- * @brief Test suite for temporal decay logic
- *
- * Tests the temporal decay functionality that clears old obstacles
- */
-class TemporalDecayTest : public ::testing::Test {
-protected:
-  /**
-   * Test helper: Create a layer subclass to access protected members for testing
-   */
-  class TestableTemporalObstacleLayer : public TemporalObstacleLayer {
-  public:
-    // Expose protected members for testing
-    std::map<unsigned int, rclcpp::Time> & getObstacleBirthTimes() {
-      return obstacle_birth_time_;
-    }
-
-    double getMaxObstacleAge() const {
-      return max_obstacle_age_seconds_;
-    }
-
-    void setMaxObstacleAge(double seconds) {
-      max_obstacle_age_seconds_ = seconds;
-    }
-
-    // Expose protected method for testing
-    void testDecayObstacles(
-      double * min_x, double * min_y, double * max_x, double * max_y) {
-      decayObstacles(min_x, min_y, max_x, max_y);
-    }
-  };
-
-  void SetUp() override {
-    layer_ = std::make_unique<TestableTemporalObstacleLayer>();
+    node_ = std::make_shared<nav2_util::LifecycleNode>("temporal_layer_test");
+    node_->declare_parameter("obstacles.max_obstacle_age", rclcpp::ParameterValue(kAge));
+    tf_ = std::make_unique<tf2_ros::Buffer>(node_->get_clock());
+    layers_ = std::make_unique<nav2_costmap_2d::LayeredCostmap>("odom", true, false);
+    layers_->resizeMap(80, 80, 0.05, -2.0, -2.0);   // 4 x 4 m, 5 cm cells, like the local costmap
+    layer_ = std::make_shared<TemporalObstacleLayer>();
+    layer_->initialize(layers_.get(), "obstacles", tf_.get(), node_, nullptr);
+    layers_->addPlugin(layer_);
   }
 
-  void TearDown() override {
-    layer_.reset();
+  // One marking-only point observation from the robot position (clearing off, so only the
+  // decay can remove the mark), kept for one update and then dropped.
+  void markOnce(double x, double y, double rx, double ry)
+  {
+    sensor_msgs::msg::PointCloud2 cloud;
+    sensor_msgs::PointCloud2Modifier mod(cloud);
+    mod.setPointCloud2FieldsByString(1, "xyz");
+    mod.resize(1);
+    sensor_msgs::PointCloud2Iterator<float> ix(cloud, "x"), iy(cloud, "y"), iz(cloud, "z");
+    *ix = x; *iy = y; *iz = 0.5;
+    geometry_msgs::msg::Point o;
+    o.x = rx; o.y = ry; o.z = 0.5;
+    nav2_costmap_2d::Observation obs(o, cloud, 100.0, 0.0, 100.0, 0.0);
+    layer_->addStaticObservation(obs, true, false);
+    layers_->updateMap(rx, ry, 0.0);
+    layer_->clearStaticObservations(true, false);
   }
 
-  std::unique_ptr<TestableTemporalObstacleLayer> layer_;
+  bool layerLethalAt(double wx, double wy)
+  {
+    unsigned int mx, my;
+    if (!layer_->worldToMap(wx, wy, mx, my)) {return false;}
+    return layer_->getCost(mx, my) == LETHAL_OBSTACLE;
+  }
+
+  bool lethalAt(double wx, double wy)
+  {
+    unsigned int mx, my;
+    auto * cm = layers_->getCostmap();
+    if (!cm->worldToMap(wx, wy, mx, my)) {return false;}
+    return cm->getCost(mx, my) == LETHAL_OBSTACLE;
+  }
+
+  nav2_util::LifecycleNode::SharedPtr node_;
+  std::unique_ptr<tf2_ros::Buffer> tf_;
+  std::unique_ptr<nav2_costmap_2d::LayeredCostmap> layers_;
+  std::shared_ptr<TemporalObstacleLayer> layer_;
 };
+}  // namespace
 
-/**
- * @test Test max obstacle age can be disabled
- *
- * When max_obstacle_age_seconds_ is 0 or negative, temporal decay should be disabled
- */
-TEST_F(TemporalDecayTest, DecayDisabledWhenMaxAgeIsZeroOrNegative) {
-  // Set max age to 0 (disabled)
-  layer_->setMaxObstacleAge(0.0);
-  EXPECT_EQ(layer_->getMaxObstacleAge(), 0.0);
-
-  // Test negative max age
-  layer_->setMaxObstacleAge(-5.0);
-  EXPECT_LT(layer_->getMaxObstacleAge(), 0.0);
+TEST_F(Fixture, UnobservedMarkDecays)
+{
+  markOnce(1.025, 1.025, 0.0, 0.0);
+  EXPECT_TRUE(lethalAt(1.025, 1.025));
+  sleepFor(kAge / 2);
+  layers_->updateMap(0.0, 0.0, 0.0);
+  EXPECT_TRUE(lethalAt(1.025, 1.025)) << "cleared before max_obstacle_age";
+  sleepFor(kAge);
+  layers_->updateMap(0.0, 0.0, 0.0);
+  EXPECT_FALSE(lethalAt(1.025, 1.025)) << "not cleared after max_obstacle_age";
 }
 
-/**
- * @test Test obstacle tracking data structure initialization
- *
- * Verify that tracking maps are properly initialized and empty
- */
-TEST_F(TemporalDecayTest, TrackingMapsInitiallyEmpty) {
-  layer_->setMaxObstacleAge(2.0);
-
-  // Birth times map should be empty initially
-  EXPECT_TRUE(layer_->getObstacleBirthTimes().empty());
-}
-
-/**
- * @test Test obstacle birth time tracking
- *
- * Verify that birth times are properly recorded for obstacles
- */
-TEST_F(TemporalDecayTest, ObstacleBirthTimeTracking) {
-  layer_->setMaxObstacleAge(2.0);
-
-  auto & birth_times = layer_->getObstacleBirthTimes();
-  rclcpp::Clock clock;
-
-  // Simulate tracking obstacle birth times
-  rclcpp::Time now = clock.now();
-  birth_times[0] = now;
-  birth_times[1] = now;
-  birth_times[2] = now;
-
-  EXPECT_EQ(birth_times.size(), 3);
-  EXPECT_EQ(birth_times[0], now);
-  EXPECT_EQ(birth_times[1], now);
-  EXPECT_EQ(birth_times[2], now);
-}
-
-/**
- * @test Test max obstacle age parameter
- *
- * Verify that max obstacle age can be set and retrieved correctly
- */
-TEST_F(TemporalDecayTest, MaxObstacleAgeParameter) {
-  // Test various age values
-  std::vector<double> test_ages = {0.5, 1.0, 2.0, 5.0, 10.0};
-
-  for (double age : test_ages) {
-    layer_->setMaxObstacleAge(age);
-    EXPECT_DOUBLE_EQ(layer_->getMaxObstacleAge(), age);
+TEST_F(Fixture, ContinuouslyObservedMarkStays)
+{
+  for (int i = 0; i < 8; ++i) {   // 8 x 0.1 s > kAge, re-observed every update
+    markOnce(1.025, 1.025, 0.0, 0.0);
+    sleepFor(0.1);
   }
+  layers_->updateMap(0.0, 0.0, 0.0);
+  EXPECT_TRUE(lethalAt(1.025, 1.025));
 }
 
-/**
- * @test Test obstacle age calculation logic
- *
- * Verify that obstacle ages can be properly tracked and compared
- */
-TEST_F(TemporalDecayTest, ObstacleAgeCalculation) {
-  layer_->setMaxObstacleAge(2.0);
-
-  rclcpp::Clock clock;
-  rclcpp::Time now = clock.now();
-  rclcpp::Time past = now - rclcpp::Duration::from_seconds(3.0);
-
-  // Store times
-  auto & birth_times = layer_->getObstacleBirthTimes();
-  birth_times[0] = now;
-  birth_times[1] = past;
-
-  // Verify times are recorded
-  EXPECT_EQ(birth_times.size(), 2);
-
-  // Calculate ages (in real implementation, this happens in decayObstacles)
-  double age_0 = (now - birth_times[0]).seconds();
-  double age_1 = (now - birth_times[1]).seconds();
-
-  // Recent obstacle should have age close to 0
-  EXPECT_LE(age_0, 0.1);  // Allow small tolerance
-
-  // Old obstacle should have age > 2 seconds
-  EXPECT_GT(age_1, 2.0);
+// The 11-16 bug: mark, then drive (the window scrolls by whole cells), and the mark must still
+// expire at its world position, while a newer mark elsewhere survives.
+TEST_F(Fixture, MarkDecaysAfterWindowScrolls)
+{
+  markOnce(1.025, 1.025, 0.0, 0.0);
+  for (int i = 1; i <= 6; ++i) {   // robot drives 0.6 m in x, 0.3 m in y
+    layers_->updateMap(0.1 * i, 0.05 * i, 0.0);
+  }
+  EXPECT_TRUE(lethalAt(1.025, 1.025)) << "the scroll lost the mark";
+  sleepFor(kAge / 2);
+  markOnce(-0.475, 0.825, 0.6, 0.3);   // a newer obstacle
+  sleepFor(kAge / 2 + 0.05);       // first mark older than kAge, second one younger
+  layers_->updateMap(0.6, 0.3, 0.0);
+  EXPECT_FALSE(lethalAt(1.025, 1.025)) << "stale mark survived the window scroll";
+  EXPECT_TRUE(lethalAt(-0.475, 0.825)) << "a younger mark was cleared";
+  sleepFor(kAge);
+  layers_->updateMap(0.6, 0.3, 0.0);
+  EXPECT_FALSE(lethalAt(-0.475, 0.825));
 }
 
-int main(int argc, char ** argv) {
+TEST_F(Fixture, ResetForgetsMarks)
+{
+  markOnce(1.025, 1.025, 0.0, 0.0);
+  layer_->reset();
+  layers_->updateMap(0.0, 0.0, 0.0);
+  EXPECT_FALSE(layerLethalAt(1.025, 1.025));   // the master is only refreshed inside the update bounds
+}
+
+int main(int argc, char ** argv)
+{
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
