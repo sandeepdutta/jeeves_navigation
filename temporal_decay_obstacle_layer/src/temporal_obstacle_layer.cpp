@@ -7,8 +7,7 @@
  * cleared whatever had moved into the old index. It also marked cells itself in updateCosts after
  * the parent had already marked them (without birth times) in updateBounds, and widened its update
  * bounds with cell indices in world-coordinate variables that were then dropped. A false top-ToF
- * blob marked once (18:30:27) was still lethal 48 s later and failed a goal (bag
- * bags_keep/stuck_false_obstacle_2026_11_16-1831).
+ * blob marked once (18:30:27) was still lethal 48 s later and failed a goal (11-16).
  *
  * Now: birth times are keyed by world-anchored cell; after the parent's updateBounds (scroll,
  * raytrace, mark) every cell marked this cycle gets a fresh birth time, every other lethal cell
