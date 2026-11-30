@@ -204,6 +204,59 @@ if(BUILD_TESTING)
   endforeach()
 endif()
 
+# Footprint repair global planner: wraps another planner (SmacPlanner2D) and repairs stretches of its
+# plan where the robot's footprint, turned along the path, would overlap lethal cells.
+set(footprint_repair_dependencies
+  geometry_msgs
+  nav2_core
+  nav2_costmap_2d
+  nav2_util
+  nav_msgs
+  pluginlib
+  rclcpp
+  rclcpp_lifecycle
+  tf2
+  tf2_ros
+)
+
+add_library(jeeves_footprint_repair_planner SHARED
+  jeeves_footprint_repair_planner/src/footprint_repair.cpp
+  jeeves_footprint_repair_planner/src/footprint_repair_planner.cpp
+)
+target_include_directories(jeeves_footprint_repair_planner PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/jeeves_footprint_repair_planner/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(jeeves_footprint_repair_planner ${footprint_repair_dependencies})
+target_compile_options(jeeves_footprint_repair_planner PRIVATE -O3)
+target_compile_definitions(jeeves_footprint_repair_planner PUBLIC "PLUGINLIB_DISABLE_BOOST_FUNCTIONS")
+
+pluginlib_export_plugin_description_file(nav2_core jeeves_footprint_repair_planner/footprint_repair_planner.xml)
+
+# Offline repair of a plan (text map + path in, repaired path out), for tests and recorded plans.
+add_executable(footprint_repair_tool
+  jeeves_footprint_repair_planner/src/footprint_repair.cpp
+  jeeves_footprint_repair_planner/tools/footprint_repair_tool.cpp
+)
+target_include_directories(footprint_repair_tool PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/jeeves_footprint_repair_planner/include)
+target_compile_options(footprint_repair_tool PRIVATE -O3)
+
+install(TARGETS jeeves_footprint_repair_planner
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+install(TARGETS footprint_repair_tool RUNTIME DESTINATION lib/${PROJECT_NAME})
+
+install(DIRECTORY jeeves_footprint_repair_planner/include/
+  DESTINATION include/)
+
+if(BUILD_TESTING)
+  ament_add_gtest(test_footprint_repair jeeves_footprint_repair_planner/test/test_footprint_repair.cpp
+    jeeves_footprint_repair_planner/src/footprint_repair.cpp)
+  target_include_directories(test_footprint_repair PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/jeeves_footprint_repair_planner/include)
+endif()
+
 install(DIRECTORY
   launch
   params
@@ -211,6 +264,6 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME})
 
 ament_export_include_directories(include)
-ament_export_libraries(jeeves_theta_star_planner temporal_decay_obstacle_layer_lib jeeves_navfn_planner)
-ament_export_dependencies(${theta_star_dependencies} ${temporal_decay_dependencies} ${navfn_dependencies})
+ament_export_libraries(jeeves_theta_star_planner temporal_decay_obstacle_layer_lib jeeves_navfn_planner jeeves_footprint_repair_planner)
+ament_export_dependencies(${theta_star_dependencies} ${temporal_decay_dependencies} ${navfn_dependencies} ${footprint_repair_dependencies})
 ament_package()

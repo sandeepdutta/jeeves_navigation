@@ -1,0 +1,5 @@
+<library path="jeeves_footprint_repair_planner">
+    <class name="jeeves_footprint_repair_planner/FootprintRepairPlanner" type="jeeves_footprint_repair_planner::FootprintRepairPlanner" base_class_type="nav2_core::GlobalPlanner">
+        <description>Wraps another global planner and repairs its plan so the robot's footprint, turned along the path, clears lethal cells.</description>
+    </class>
+</library>
