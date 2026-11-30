@@ -44,6 +44,11 @@ void FootprintRepairPlanner::configure(
   declare_parameter_if_not_declared(node, p + "heading_window", ParameterValue(rp.heading_window));
   declare_parameter_if_not_declared(node, p + "accept_partial", ParameterValue(rp.accept_partial));
   declare_parameter_if_not_declared(node, p + "max_time_ms", ParameterValue(rp.max_time_ms));
+  declare_parameter_if_not_declared(node, p + "stop_before_overlap", ParameterValue(rp.stop_before_overlap));
+  declare_parameter_if_not_declared(node, p + "stop_window", ParameterValue(rp.stop_window));
+  declare_parameter_if_not_declared(node, p + "stop_overlap", ParameterValue(rp.stop_overlap));
+  declare_parameter_if_not_declared(node, p + "stop_direction_length", ParameterValue(rp.stop_direction_length));
+  declare_parameter_if_not_declared(node, p + "stop_clearance", ParameterValue(rp.stop_clearance));
   declare_parameter_if_not_declared(node, p + "direction", ParameterValue(std::string("auto")));
   declare_parameter_if_not_declared(node, p + "window_margin", ParameterValue(2.0));
 
@@ -60,6 +65,11 @@ void FootprintRepairPlanner::configure(
   node->get_parameter(p + "heading_window", rp.heading_window);
   node->get_parameter(p + "accept_partial", rp.accept_partial);
   node->get_parameter(p + "max_time_ms", rp.max_time_ms);
+  node->get_parameter(p + "stop_before_overlap", rp.stop_before_overlap);
+  node->get_parameter(p + "stop_window", rp.stop_window);
+  node->get_parameter(p + "stop_overlap", rp.stop_overlap);
+  node->get_parameter(p + "stop_direction_length", rp.stop_direction_length);
+  node->get_parameter(p + "stop_clearance", rp.stop_clearance);
   node->get_parameter(p + "direction", direction);
   node->get_parameter(p + "window_margin", window_margin_);
   min_clearance_ = rp.min_clearance;
@@ -154,16 +164,18 @@ nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
   RepairStats st;
   const std::vector<PathPose> out = repair_->repair(grid, in, tf2::getYaw(start.pose.orientation), &st);
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-  if (st.bad_stretches == 0) {
+  const bool stopped = st.stopped_short > 0.0;
+  if (st.bad_stretches == 0 && !stopped && st.log.empty()) {
     RCLCPP_DEBUG(logger_, "%s: footprint clear along the plan (%.3f m), %.1f ms", name_.c_str(), st.worst_before, ms);
     return path;
   }
   RCLCPP_INFO(
-    logger_, "%s: footprint repair (%s): %d stretch(es) below %.3f m, %d repaired, %d kept as planned; "
-    "worst clearance %.3f -> %.3f m; %.1f ms%s\n%s", name_.c_str(), st.reverse ? "reversing" : "forwards",
-    st.bad_stretches, min_clearance_, st.repaired + st.improved, st.kept, st.worst_before,
-    st.worst_after, ms, st.out_of_time ? " (out of time)" : "", st.log.c_str());
-  if (st.repaired + st.improved == 0) {return path;}
+    logger_, "%s: footprint repair (%s): %d stretch(es) below %.3f m, %d repaired, %d kept as planned%s; "
+    "worst clearance %s -> %s; %.1f ms%s\n%s", name_.c_str(), st.reverse ? "reversing" : "forwards",
+    st.bad_stretches, min_clearance_, st.repaired + st.improved, st.kept,
+    stopped ? ", stopped short of a blocked goal" : "", clearanceText(st.worst_before).c_str(),
+    clearanceText(st.worst_after).c_str(), ms, st.out_of_time ? " (out of time)" : "", st.log.c_str());
+  if (st.repaired + st.improved == 0 && !stopped) {return path;}
 
   nav_msgs::msg::Path result;
   result.header = path.header;
@@ -177,8 +189,9 @@ nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
     ps.pose.orientation.w = std::cos(q.yaw / 2.0);
     result.poses.push_back(ps);
   }
-  // The goal pose keeps its exact orientation from the inner planner.
-  result.poses.back().pose.orientation = path.poses.back().pose.orientation;
+  // The goal pose keeps its exact orientation from the inner planner, unless the plan now ends
+  // short of a blocked goal (then it is the path's heading there).
+  if (!stopped) {result.poses.back().pose.orientation = path.poses.back().pose.orientation;}
   return result;
 }
 

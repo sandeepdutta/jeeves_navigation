@@ -3,7 +3,7 @@
 // MAP.txt:  "W H res ox oy" then W*H OccupancyGrid values (row-major); lethal >= lethal_value (100).
 // PATH.txt: "start_yaw" then "N" then N lines "x y yaw".
 // OUT.txt:  "N" then N lines "x y yaw repaired(0/1)"; statistics on stderr.
-// Keys: min_clearance, target_clearance, skip_start, skip_goal, accept_partial=0|1, max_time_ms, heading_window, lethal_value,
+// Keys: min_clearance, target_clearance, skip_start, skip_goal, accept_partial=0|1, max_time_ms, stop_before_overlap=0|1, stop_window, stop_overlap, stop_direction_length, stop_clearance, heading_window, lethal_value,
 // direction=auto|forward|reverse, footprint="x,y;x,y;..." (robot frame, padding included; default
 // the Jeeves local costmap footprint padded by 0.01), profile=1 prints per pose clearances.
 
@@ -23,6 +23,7 @@ using jeeves_footprint_repair_planner::FootprintRepair;
 using jeeves_footprint_repair_planner::Grid;
 using jeeves_footprint_repair_planner::PathPose;
 using jeeves_footprint_repair_planner::Point2;
+using jeeves_footprint_repair_planner::clearanceText;
 using jeeves_footprint_repair_planner::RepairParams;
 using jeeves_footprint_repair_planner::RepairStats;
 
@@ -47,6 +48,11 @@ int main(int argc, char ** argv)
     else if (key == "skip_goal") {p.skip_goal = std::stod(val);}
     else if (key == "accept_partial") {p.accept_partial = val == "1";}
     else if (key == "max_time_ms") {p.max_time_ms = std::stod(val);}
+    else if (key == "stop_before_overlap") {p.stop_before_overlap = val == "1";}
+    else if (key == "stop_window") {p.stop_window = std::stod(val);}
+    else if (key == "stop_overlap") {p.stop_overlap = std::stod(val);}
+    else if (key == "stop_direction_length") {p.stop_direction_length = std::stod(val);}
+    else if (key == "stop_clearance") {p.stop_clearance = std::stod(val);}
     else if (key == "heading_window") {p.heading_window = std::stod(val);}
     else if (key == "lethal_value") {lethal_value = std::stoi(val);}
     else if (key == "profile") {profile = val == "1";}
@@ -94,9 +100,9 @@ int main(int argc, char ** argv)
   const std::vector<PathPose> out = fr.repair(g, path, start_yaw, &st);
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   std::fprintf(
-    stderr, "%zu -> %zu poses, %s, bad stretches %d: repaired %d, improved %d, kept %d%s; worst clearance %.3f -> %.3f m; %.1f ms\n%s",
+    stderr, "%zu -> %zu poses, %s, bad stretches %d: repaired %d, improved %d, kept %d%s; stopped short %.2f m; worst clearance %s -> %s; %.1f ms\n%s",
     path.size(), out.size(), st.reverse ? "reverse" : "forward", st.bad_stretches, st.repaired, st.improved,
-    st.kept, st.out_of_time ? " (out of time)" : "", st.worst_before, st.worst_after, ms, st.log.c_str());
+    st.kept, st.out_of_time ? " (out of time)" : "", st.stopped_short, clearanceText(st.worst_before).c_str(), clearanceText(st.worst_after).c_str(), ms, st.log.c_str());
   if (profile) {
     const std::vector<const std::vector<PathPose> *> both{&path, &out};
     for (const std::vector<PathPose> * pp : both) {

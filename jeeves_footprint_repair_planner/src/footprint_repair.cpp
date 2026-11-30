@@ -417,9 +417,69 @@ std::vector<PathPose> FootprintRepair::repair(
       from = b + 1;
     }
   }
+  if (p_.stop_before_overlap) {stopBeforeOverlap(cur, reverse, st);}
   const std::vector<double> c = clearances(xy(cur), reverse);
   st.worst_after = *std::min_element(c.begin(), c.end());
   return cur;
+}
+
+void FootprintRepair::stopBeforeOverlap(
+  std::vector<PathPose> & cur, bool reverse, RepairStats & st) const
+{
+  std::vector<Point2> pts(cur.size());
+  for (size_t k = 0; k < cur.size(); ++k) {pts[k] = {cur[k].x, cur[k].y};}
+  const std::vector<double> s = arcLengths(pts);
+  const std::vector<double> hd = headings(pts);
+  const double total = s.back();
+  const double flip = reverse ? M_PI : 0.0;
+  // First pose in the last stop_window (the goal end included) where the footprint, along its
+  // direction of travel, reaches at least stop_overlap into a lethal cell.
+  // The direction of travel guessed from the robot's heading holds for a short plan (a replan just
+  // before the goal); on a longer one the robot may turn round on the way, so the overlap has to
+  // be there with the footprint either way round.
+  const bool direction_known = total <= p_.stop_direction_length;
+  size_t first_bad = cur.size();
+  double depth = 0.0;
+  for (size_t k = 0; k < cur.size(); ++k) {
+    if (s[k] < p_.skip_start || total - s[k] > p_.stop_window) {continue;}
+    double c = clearance(pts[k].x, pts[k].y, hd[k] + flip);
+    if (!direction_known) {c = std::max(c, clearance(pts[k].x, pts[k].y, hd[k] + flip + M_PI));}
+    if (c <= -p_.stop_overlap) {
+      first_bad = k;
+      depth = -c;
+      break;
+    }
+  }
+  if (first_bad == cur.size()) {return;}
+  // Last pose before it with stop_clearance, at most stop_window further back; the robot's own
+  // start area counts as clear (it is standing there).
+  size_t keep = cur.size();
+  for (size_t k = first_bad; k-- > 0; ) {
+    if (s[first_bad] - s[k] > p_.stop_window) {break;}
+    if (s[k] < p_.skip_start || clearance(pts[k].x, pts[k].y, hd[k] + flip) >= p_.stop_clearance) {
+      keep = k;
+      break;
+    }
+  }
+  char line[256];
+  if (keep == cur.size()) {
+    std::snprintf(
+      line, sizeof(line), "goal approach blocked at (%.2f,%.2f) (overlap %.3f m), %.2f m before the end: "
+      "no clear pose to stop at, kept as planned\n", pts[first_bad].x, pts[first_bad].y, depth,
+      total - s[first_bad]);
+    st.log += line;
+    return;
+  }
+  keep = std::max<size_t>(keep, 1);  // a plan needs two poses
+  st.stopped_short = total - s[keep];
+  std::snprintf(
+    line, sizeof(line), "goal approach blocked at (%.2f,%.2f) (overlap %.3f m), %.2f m before the end: "
+    "plan ends at (%.2f,%.2f), %.2f m short\n", pts[first_bad].x, pts[first_bad].y, depth,
+    total - s[first_bad], pts[keep].x, pts[keep].y, st.stopped_short);
+  st.log += line;
+  cur.resize(keep + 1);
+  cur.back().yaw = hd[keep];  // the path's heading (the goal checker's yaw test is symmetric)
+  cur.back().repaired = true;
 }
 
 }  // namespace jeeves_footprint_repair_planner

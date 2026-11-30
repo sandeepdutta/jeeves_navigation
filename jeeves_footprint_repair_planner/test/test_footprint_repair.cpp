@@ -228,3 +228,106 @@ TEST(FootprintRepair, ClearPlanIsUntouched)
   EXPECT_EQ(st.bad_stretches, 0);
   EXPECT_EQ(out.size(), plan.size());
 }
+
+// Desk-left case (2026-11-30): something stands at the goal end of a plan the robot reverses in on.
+// The plan must end before the footprint reaches it, at a pose with stop_clearance.
+TEST(FootprintRepair, BlockedGoalApproachStopsShort)
+{
+  Scene s(-1.0, -1.0, 3.0, 2.0);
+  s.box(1.55, -0.40, 1.75, 0.40);   // object at the goal end (goal at x 1.8)
+  const std::vector<PathPose> plan = polyline({{0.6, 0.0}, {1.8, 0.0}});   // a replan near the goal
+  RepairParams p;
+  p.min_clearance = 0.06;
+  p.target_clearance = 0.08;
+  p.stop_clearance = 0.06;
+  FootprintRepair fr(p, kFootprint);
+  RepairStats st;
+  // reversing in: the long rear (0.37 m) leads
+  const std::vector<PathPose> out = fr.repair(s.g, plan, M_PI, &st);
+  EXPECT_TRUE(st.reverse);
+  EXPECT_GT(st.stopped_short, 0.0);
+  ASSERT_GE(out.size(), 2u);
+  EXPECT_LT(out.back().x, 1.55 - 0.37);           // the rear stays before the object
+  fr.prepare(s.g);
+  EXPECT_GE(fr.clearance(out.back().x, out.back().y, out.back().yaw + M_PI), 0.06 - 0.03);
+  // driving in forwards the short front leads: it may get closer
+  RepairStats sf;
+  const std::vector<PathPose> fwd = fr.repair(s.g, plan, 0.0, &sf);
+  EXPECT_FALSE(sf.reverse);
+  EXPECT_GT(fwd.back().x, out.back().x);
+}
+
+TEST(FootprintRepair, ObstacleAtTheGoalItselfStopsShort)
+{
+  // The goal cell itself is occupied: the last 0.15 m are not judged by the repair, but the
+  // blocked-approach check looks at them.
+  Scene s(-1.0, -1.0, 3.0, 2.0);
+  s.box(1.70, -0.10, 1.90, 0.10);
+  const std::vector<PathPose> plan = polyline({{0.0, 0.0}, {1.8, 0.0}});
+  FootprintRepair fr(RepairParams(), kFootprint);
+  RepairStats st;
+  const std::vector<PathPose> out = fr.repair(s.g, plan, 0.0, &st);
+  EXPECT_GT(st.stopped_short, 0.0);
+  EXPECT_LT(out.back().x, 1.70 - 0.111);
+}
+
+TEST(FootprintRepair, ClearGoalIsNotShortened)
+{
+  Scene s(-1.0, -1.0, 3.0, 2.0);
+  s.box(2.40, -1.0, 3.0, 2.0);     // wall well beyond the goal
+  const std::vector<PathPose> plan = polyline({{0.0, 0.0}, {1.8, 0.0}});
+  FootprintRepair fr(RepairParams(), kFootprint);
+  RepairStats st;
+  const std::vector<PathPose> out = fr.repair(s.g, plan, 0.0, &st);
+  EXPECT_EQ(st.stopped_short, 0.0);
+  EXPECT_EQ(out.size(), plan.size());
+}
+
+TEST(FootprintRepair, StopCanBeTurnedOff)
+{
+  Scene s(-1.0, -1.0, 3.0, 2.0);
+  s.box(1.70, -0.10, 1.90, 0.10);
+  const std::vector<PathPose> plan = polyline({{0.0, 0.0}, {1.8, 0.0}});
+  RepairParams p;
+  p.stop_before_overlap = false;
+  FootprintRepair fr(p, kFootprint);
+  RepairStats st;
+  const std::vector<PathPose> out = fr.repair(s.g, plan, 0.0, &st);
+  EXPECT_EQ(st.stopped_short, 0.0);
+  EXPECT_EQ(out.size(), plan.size());
+}
+
+TEST(FootprintRepair, ShallowOverlapAtTheGoalIsNotBlocked)
+{
+  // The footprint at the goal touches a wall by ~2 cm (map noise at a tight parking spot): below
+  // stop_overlap, the goal is not shortened.
+  Scene s(-1.0, -1.0, 3.0, 2.0);
+  s.box(1.90, -1.0, 3.0, 2.0);   // front at 1.8 + 0.111 = 1.911: ~2 cm in (cells from 1.9125)
+  const std::vector<PathPose> plan = polyline({{0.0, 0.0}, {1.8, 0.0}});
+  FootprintRepair fr(RepairParams(), kFootprint);
+  RepairStats st;
+  fr.repair(s.g, plan, 0.0, &st);
+  EXPECT_EQ(st.stopped_short, 0.0);
+  // the same wall reversing in (the rear, 0.37 m, leads) on a short replan is a real block
+  RepairStats sr;
+  fr.repair(s.g, polyline({{0.8, 0.0}, {1.8, 0.0}}), M_PI, &sr);
+  EXPECT_GT(sr.stopped_short, 0.0);
+}
+
+TEST(FootprintRepair, LongPlanNeedsTheBlockEitherWayRound)
+{
+  // A wall 0.30 m beyond the goal blocks a robot reversing in (rear 0.37 m) but not one driving in
+  // forwards (front 0.111 m). On a 1.8 m plan the robot may still turn round: not shortened. On a
+  // short replan from just before the goal, reversing is what it will do: shortened.
+  Scene s(-1.0, -1.0, 3.0, 2.0);
+  s.box(2.10, -1.0, 3.0, 2.0);
+  FootprintRepair fr(RepairParams(), kFootprint);
+  RepairStats lng;
+  fr.repair(s.g, polyline({{0.0, 0.0}, {1.8, 0.0}}), M_PI, &lng);
+  EXPECT_TRUE(lng.reverse);
+  EXPECT_EQ(lng.stopped_short, 0.0);
+  RepairStats sht;
+  fr.repair(s.g, polyline({{1.0, 0.0}, {1.8, 0.0}}), M_PI, &sht);
+  EXPECT_TRUE(sht.reverse);
+  EXPECT_GT(sht.stopped_short, 0.0);
+}
