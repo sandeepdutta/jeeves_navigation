@@ -9,6 +9,8 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "jeeves_footprint_repair_planner/footprint_repair.hpp"
 #include "nav2_core/global_planner.hpp"
@@ -39,6 +41,20 @@ public:
     std::function<bool()> cancel_checker) override;
 
 private:
+  /// A plan after the repair: the path to return, its stats, and per pose clearance on it.
+  struct Repaired
+  {
+    nav_msgs::msg::Path path;
+    RepairStats stats;
+    std::vector<double> clearance;  ///< per pose of path (1e9 = not judged)
+    double ms = 0.0;
+  };
+  /// Repair one inner plan against the planning costmap (cells in blocked_ count with their
+  /// original cost, not as the lethal block the reroute put there). Logs like before.
+  Repaired repairPlan(
+    const nav_msgs::msg::Path & path, const geometry_msgs::msg::PoseStamped & start, const char * tag);
+  static double pathLength(const nav_msgs::msg::Path & path);
+
   std::unique_ptr<pluginlib::ClassLoader<nav2_core::GlobalPlanner>> loader_;
   nav2_core::GlobalPlanner::Ptr inner_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros_;
@@ -48,6 +64,13 @@ private:
   bool enabled_ = true;
   double window_margin_ = 2.0;
   double min_clearance_ = 0.0;
+  // Reroute around a pinch (2026-12-20): see createPlan.
+  bool reroute_ = true;
+  double reroute_overlap_ = 0.02;
+  double reroute_block_radius_ = 0.15;
+  int reroute_attempts_ = 2;
+  double reroute_max_length_ratio_ = 3.0;
+  std::unordered_map<size_t, unsigned char> blocked_;  ///< costmap index -> original cost
 };
 
 }  // namespace jeeves_footprint_repair_planner

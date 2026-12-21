@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <sstream>
+#include <string>
 #include <vector>
 
 #include "nav2_costmap_2d/cost_values.hpp"
@@ -51,6 +53,11 @@ void FootprintRepairPlanner::configure(
   declare_parameter_if_not_declared(node, p + "stop_clearance", ParameterValue(rp.stop_clearance));
   declare_parameter_if_not_declared(node, p + "direction", ParameterValue(std::string("auto")));
   declare_parameter_if_not_declared(node, p + "window_margin", ParameterValue(2.0));
+  declare_parameter_if_not_declared(node, p + "reroute", ParameterValue(reroute_));
+  declare_parameter_if_not_declared(node, p + "reroute_overlap", ParameterValue(reroute_overlap_));
+  declare_parameter_if_not_declared(node, p + "reroute_block_radius", ParameterValue(reroute_block_radius_));
+  declare_parameter_if_not_declared(node, p + "reroute_attempts", ParameterValue(reroute_attempts_));
+  declare_parameter_if_not_declared(node, p + "reroute_max_length_ratio", ParameterValue(reroute_max_length_ratio_));
 
   std::string inner_plugin, footprint_str, direction;
   double padding;
@@ -72,6 +79,11 @@ void FootprintRepairPlanner::configure(
   node->get_parameter(p + "stop_clearance", rp.stop_clearance);
   node->get_parameter(p + "direction", direction);
   node->get_parameter(p + "window_margin", window_margin_);
+  node->get_parameter(p + "reroute", reroute_);
+  node->get_parameter(p + "reroute_overlap", reroute_overlap_);
+  node->get_parameter(p + "reroute_block_radius", reroute_block_radius_);
+  node->get_parameter(p + "reroute_attempts", reroute_attempts_);
+  node->get_parameter(p + "reroute_max_length_ratio", reroute_max_length_ratio_);
   min_clearance_ = rp.min_clearance;
   rp.direction = direction == "forward" ? Direction::kForward :
     direction == "reverse" ? Direction::kReverse : Direction::kAuto;
@@ -111,18 +123,23 @@ void FootprintRepairPlanner::cleanup() {inner_->cleanup();}
 void FootprintRepairPlanner::activate() {inner_->activate();}
 void FootprintRepairPlanner::deactivate() {inner_->deactivate();}
 
-nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
-  const geometry_msgs::msg::PoseStamped & start, const geometry_msgs::msg::PoseStamped & goal,
-  std::function<bool()> cancel_checker)
+double FootprintRepairPlanner::pathLength(const nav_msgs::msg::Path & path)
 {
-  nav_msgs::msg::Path path = inner_->createPlan(start, goal, cancel_checker);
-  if (!enabled_ || path.poses.size() < 3) {return path;}
-  if (path.header.frame_id != costmap_ros_->getGlobalFrameID()) {
-    RCLCPP_WARN_ONCE(
-      logger_, "%s: plan in %s, costmap in %s; not repaired", name_.c_str(),
-      path.header.frame_id.c_str(), costmap_ros_->getGlobalFrameID().c_str());
-    return path;
+  double len = 0.0;
+  for (size_t k = 1; k < path.poses.size(); ++k) {
+    len += std::hypot(
+      path.poses[k].pose.position.x - path.poses[k - 1].pose.position.x,
+      path.poses[k].pose.position.y - path.poses[k - 1].pose.position.y);
   }
+  return len;
+}
+
+FootprintRepairPlanner::Repaired FootprintRepairPlanner::repairPlan(
+  const nav_msgs::msg::Path & path, const geometry_msgs::msg::PoseStamped & start, const char * tag)
+{
+  Repaired r;
+  r.path = path;
+  r.clearance.assign(path.poses.size(), 1e9);
   const auto t0 = std::chrono::steady_clock::now();
 
   // Lethal cells of the planning costmap around the plan.
@@ -150,8 +167,13 @@ nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
     const unsigned char * data = cm->getCharMap();
     for (int j = 0; j < grid.height; ++j) {
       for (int i = 0; i < grid.width; ++i) {
-        grid.lethal[static_cast<size_t>(j) * grid.width + i] =
-          data[static_cast<size_t>(j + j0) * sx + (i + i0)] == nav2_costmap_2d::LETHAL_OBSTACLE;
+        const size_t idx = static_cast<size_t>(j + j0) * sx + (i + i0);
+        unsigned char v = data[idx];
+        if (!blocked_.empty()) {
+          const auto b = blocked_.find(idx);
+          if (b != blocked_.end()) {v = b->second;}
+        }
+        grid.lethal[static_cast<size_t>(j) * grid.width + i] = v == nav2_costmap_2d::LETHAL_OBSTACLE;
       }
     }
   }
@@ -161,38 +183,146 @@ nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
   for (const auto & ps : path.poses) {
     in.push_back({ps.pose.position.x, ps.pose.position.y, tf2::getYaw(ps.pose.orientation), false});
   }
-  RepairStats st;
+  RepairStats & st = r.stats;
   const std::vector<PathPose> out = repair_->repair(grid, in, tf2::getYaw(start.pose.orientation), &st);
-  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  r.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   const bool stopped = st.stopped_short > 0.0;
   if (st.bad_stretches == 0 && !stopped && st.log.empty()) {
-    RCLCPP_DEBUG(logger_, "%s: footprint clear along the plan (%.3f m), %.1f ms", name_.c_str(), st.worst_before, ms);
+    RCLCPP_DEBUG(logger_, "%s: footprint clear along the plan (%.3f m), %.1f ms", name_.c_str(), st.worst_before, r.ms);
+  } else {
+    RCLCPP_INFO(
+      logger_, "%s: footprint repair%s (%s): %d stretch(es) below %.3f m, %d repaired, %d kept as planned%s; "
+      "worst clearance %s -> %s; %.1f ms%s\n%s", name_.c_str(), tag, st.reverse ? "reversing" : "forwards",
+      st.bad_stretches, min_clearance_, st.repaired + st.improved, st.kept,
+      stopped ? ", stopped short of a blocked goal" : "", clearanceText(st.worst_before).c_str(),
+      clearanceText(st.worst_after).c_str(), r.ms, st.out_of_time ? " (out of time)" : "", st.log.c_str());
+  }
+  if (st.repaired + st.improved > 0 || stopped) {
+    nav_msgs::msg::Path result;
+    result.header = path.header;
+    result.poses.reserve(out.size());
+    for (const auto & q : out) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header = path.header;
+      ps.pose.position.x = q.x;
+      ps.pose.position.y = q.y;
+      ps.pose.orientation.z = std::sin(q.yaw / 2.0);
+      ps.pose.orientation.w = std::cos(q.yaw / 2.0);
+      result.poses.push_back(ps);
+    }
+    // The goal pose keeps its exact orientation from the inner planner, unless the plan now ends
+    // short of a blocked goal (then it is the path's heading there).
+    if (!stopped) {result.poses.back().pose.orientation = path.poses.back().pose.orientation;}
+    r.path = result;
+  }
+  // Clearance per pose of the returned path (repair() prepared the distance field above).
+  std::vector<Point2> pts;
+  pts.reserve(r.path.poses.size());
+  for (const auto & ps : r.path.poses) {pts.push_back({ps.pose.position.x, ps.pose.position.y});}
+  r.clearance = repair_->clearances(pts, st.reverse);
+  return r;
+}
+
+nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
+  const geometry_msgs::msg::PoseStamped & start, const geometry_msgs::msg::PoseStamped & goal,
+  std::function<bool()> cancel_checker)
+{
+  nav_msgs::msg::Path path = inner_->createPlan(start, goal, cancel_checker);
+  if (!enabled_ || path.poses.size() < 3) {return path;}
+  if (path.header.frame_id != costmap_ros_->getGlobalFrameID()) {
+    RCLCPP_WARN_ONCE(
+      logger_, "%s: plan in %s, costmap in %s; not repaired", name_.c_str(),
+      path.header.frame_id.c_str(), costmap_ros_->getGlobalFrameID().c_str());
     return path;
   }
-  RCLCPP_INFO(
-    logger_, "%s: footprint repair (%s): %d stretch(es) below %.3f m, %d repaired, %d kept as planned%s; "
-    "worst clearance %s -> %s; %.1f ms%s\n%s", name_.c_str(), st.reverse ? "reversing" : "forwards",
-    st.bad_stretches, min_clearance_, st.repaired + st.improved, st.kept,
-    stopped ? ", stopped short of a blocked goal" : "", clearanceText(st.worst_before).c_str(),
-    clearanceText(st.worst_after).c_str(), ms, st.out_of_time ? " (out of time)" : "", st.log.c_str());
-  if (st.repaired + st.improved == 0 && !stopped) {return path;}
+  blocked_.clear();
+  Repaired first = repairPlan(path, start, "");
+  if (!reroute_ || first.stats.worst_after >= -reroute_overlap_) {return first.path;}
 
-  nav_msgs::msg::Path result;
-  result.header = path.header;
-  result.poses.reserve(out.size());
-  for (const auto & q : out) {
-    geometry_msgs::msg::PoseStamped ps;
-    ps.header = path.header;
-    ps.pose.position.x = q.x;
-    ps.pose.position.y = q.y;
-    ps.pose.orientation.z = std::sin(q.yaw / 2.0);
-    ps.pose.orientation.w = std::cos(q.yaw / 2.0);
-    result.poses.push_back(ps);
+  // Reroute around a pinch (2026-12-20). The inner planner plans for a circle (robot_radius), so it
+  // takes gaps the rectangular footprint cannot pass; where the repair cannot clear such a stretch,
+  // the plan used to be kept overlapping. The controller then could not follow it, the BT replanned,
+  // and the plans flip-flopped between that squeeze, failures and other routes; on the 12-20 drive
+  // home past the oven (a 0.45 m gap, -0.07 m) the robot reversed 22 times in a minute. Now the
+  // overlapping poses are blocked in the planning costmap (lethal discs, start and goal kept free)
+  // and the inner planner runs again; the costmap lock is held throughout (recursive, the inner
+  // planner takes it too), so no costmap update sees or undoes the block, and every cell is
+  // restored before returning. A new route is taken when its footprint overlaps less than
+  // reroute_overlap and it is at most reroute_max_length_ratio times as long; otherwise the first
+  // plan is returned as before.
+  nav2_costmap_2d::Costmap2D * cm = costmap_ros_->getCostmap();
+  std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(cm->getMutex()));
+  const double res = cm->getResolution();
+  const double base_len = pathLength(first.path);
+  const double keep_free = reroute_block_radius_ + 2.0 * res;
+  unsigned char * data = cm->getCharMap();
+  const unsigned int sx = cm->getSizeInCellsX(), sy = cm->getSizeInCellsY();
+  auto blockAround = [&](const Repaired & r) {
+      int discs = 0;
+      const int rc = static_cast<int>(std::ceil(reroute_block_radius_ / res));
+      for (size_t k = 0; k < r.path.poses.size(); ++k) {
+        if (r.clearance[k] >= -reroute_overlap_) {continue;}
+        const double x = r.path.poses[k].pose.position.x, y = r.path.poses[k].pose.position.y;
+        if (std::hypot(x - start.pose.position.x, y - start.pose.position.y) < keep_free ||
+          std::hypot(x - goal.pose.position.x, y - goal.pose.position.y) < keep_free) {continue;}
+        unsigned int mx, my;
+        if (!cm->worldToMap(x, y, mx, my)) {continue;}
+        ++discs;
+        for (int dj = -rc; dj <= rc; ++dj) {
+          for (int di = -rc; di <= rc; ++di) {
+            if (std::hypot(di, dj) * res > reroute_block_radius_) {continue;}
+            const int i = static_cast<int>(mx) + di, j = static_cast<int>(my) + dj;
+            if (i < 0 || j < 0 || i >= static_cast<int>(sx) || j >= static_cast<int>(sy)) {continue;}
+            const size_t idx = static_cast<size_t>(j) * sx + i;
+            if (blocked_.emplace(idx, data[idx]).second) {data[idx] = nav2_costmap_2d::LETHAL_OBSTACLE;}
+          }
+        }
+      }
+      return discs;
+    };
+  auto restore = [&]() {
+      for (const auto & b : blocked_) {data[b.first] = b.second;}
+      blocked_.clear();
+    };
+
+  Repaired cur = first;
+  const Repaired * taken = nullptr;
+  Repaired alt_r;
+  std::string why = "no other route";
+  for (int attempt = 0; attempt < reroute_attempts_; ++attempt) {
+    if (blockAround(cur) == 0) {why = "overlap at the start or goal"; break;}
+    nav_msgs::msg::Path alt;
+    try {
+      alt = inner_->createPlan(start, goal, cancel_checker);
+    } catch (const std::exception & e) {
+      why = std::string("no other route (") + e.what() + ")";
+      break;
+    }
+    if (alt.poses.size() < 3) {break;}
+    const double len = pathLength(alt);
+    if (len > reroute_max_length_ratio_ * base_len) {
+      char b[96];
+      std::snprintf(b, sizeof(b), "other route too long (%.1f m against %.1f m)", len, base_len);
+      why = b;
+      break;
+    }
+    alt_r = repairPlan(alt, start, " of the reroute");
+    if (alt_r.stats.worst_after >= -reroute_overlap_) {taken = &alt_r; break;}
+    cur = alt_r;
+    why = "other routes overlap too";
   }
-  // The goal pose keeps its exact orientation from the inner planner, unless the plan now ends
-  // short of a blocked goal (then it is the path's heading there).
-  if (!stopped) {result.poses.back().pose.orientation = path.poses.back().pose.orientation;}
-  return result;
+  restore();
+  if (taken) {
+    RCLCPP_INFO(
+      logger_, "%s: rerouted around a pinch (worst clearance %s): new route %.2f m (was %.2f m), worst "
+      "clearance %s", name_.c_str(), clearanceText(first.stats.worst_after).c_str(), pathLength(taken->path),
+      base_len, clearanceText(taken->stats.worst_after).c_str());
+    return taken->path;
+  }
+  RCLCPP_INFO(
+    logger_, "%s: pinch (worst clearance %s) kept: %s", name_.c_str(),
+    clearanceText(first.stats.worst_after).c_str(), why.c_str());
+  return first.path;
 }
 
 }  // namespace jeeves_footprint_repair_planner
