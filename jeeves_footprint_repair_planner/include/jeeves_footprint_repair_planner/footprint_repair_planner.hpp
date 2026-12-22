@@ -54,6 +54,14 @@ private:
   Repaired repairPlan(
     const nav_msgs::msg::Path & path, const geometry_msgs::msg::PoseStamped & start, const char * tag);
   static double pathLength(const nav_msgs::msg::Path & path);
+  /// Inner plan from start, repaired and (if on) rerouted. Throws what the inner planner throws.
+  nav_msgs::msg::Path planFrom(
+    const geometry_msgs::msg::PoseStamped & start, const geometry_msgs::msg::PoseStamped & goal,
+    std::function<bool()> cancel_checker);
+  /// Straight moves (m along the start heading, negative = backwards) that take the robot from a
+  /// start inside the planning radius to a free one with the real footprint clear all the way;
+  /// shortest first, empty when there is none. See createPlan.
+  std::vector<double> escapeMoves(const geometry_msgs::msg::PoseStamped & start);
 
   std::unique_ptr<pluginlib::ClassLoader<nav2_core::GlobalPlanner>> loader_;
   nav2_core::GlobalPlanner::Ptr inner_;
@@ -70,6 +78,12 @@ private:
   double reroute_block_radius_ = 0.15;
   int reroute_attempts_ = 2;
   double reroute_max_length_ratio_ = 3.0;
+  // Way out of a start inside the planning radius (2026-12-22): see createPlan.
+  bool escape_start_ = true;
+  double escape_max_distance_ = 0.5;
+  double escape_margin_ = 0.10;
+  std::vector<Point2> body_;    ///< footprint without padding
+  std::vector<Point2> padded_;  ///< footprint with padding, as the repair uses
   std::unordered_map<size_t, unsigned char> blocked_;  ///< costmap index -> original cost
 };
 

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "nav2_core/planner_exceptions.hpp"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/footprint.hpp"
 #include "nav2_util/node_utils.hpp"
@@ -58,6 +59,9 @@ void FootprintRepairPlanner::configure(
   declare_parameter_if_not_declared(node, p + "reroute_block_radius", ParameterValue(reroute_block_radius_));
   declare_parameter_if_not_declared(node, p + "reroute_attempts", ParameterValue(reroute_attempts_));
   declare_parameter_if_not_declared(node, p + "reroute_max_length_ratio", ParameterValue(reroute_max_length_ratio_));
+  declare_parameter_if_not_declared(node, p + "escape_start", ParameterValue(escape_start_));
+  declare_parameter_if_not_declared(node, p + "escape_max_distance", ParameterValue(escape_max_distance_));
+  declare_parameter_if_not_declared(node, p + "escape_margin", ParameterValue(escape_margin_));
 
   std::string inner_plugin, footprint_str, direction;
   double padding;
@@ -84,26 +88,34 @@ void FootprintRepairPlanner::configure(
   node->get_parameter(p + "reroute_block_radius", reroute_block_radius_);
   node->get_parameter(p + "reroute_attempts", reroute_attempts_);
   node->get_parameter(p + "reroute_max_length_ratio", reroute_max_length_ratio_);
+  node->get_parameter(p + "escape_start", escape_start_);
+  node->get_parameter(p + "escape_max_distance", escape_max_distance_);
+  node->get_parameter(p + "escape_margin", escape_margin_);
   min_clearance_ = rp.min_clearance;
   rp.direction = direction == "forward" ? Direction::kForward :
     direction == "reverse" ? Direction::kReverse : Direction::kAuto;
 
   // The footprint the controller checks (the local costmap's); the global costmap is often a circle.
   std::vector<geometry_msgs::msg::Point> fp;
+  body_.clear();
   if (footprint_str.empty() || !nav2_costmap_2d::makeFootprintFromString(footprint_str, fp)) {
     fp = costmap_ros->getRobotFootprint();
     RCLCPP_WARN(
       logger_, "%s: no usable %sfootprint, using the planning costmap's (%zu points)", name.c_str(),
       p.c_str(), fp.size());
   } else {
+    for (const auto & pt : fp) {body_.push_back({pt.x, pt.y});}
     nav2_costmap_2d::padFootprint(fp, padding);
   }
   std::vector<Point2> poly;
   for (const auto & pt : fp) {poly.push_back({pt.x, pt.y});}
+  padded_ = poly;
+  if (body_.empty()) {body_ = poly;}
   repair_ = std::make_unique<FootprintRepair>(rp, poly);
   if (poly.size() < 3) {
     RCLCPP_WARN(logger_, "%s: footprint is not a polygon, footprint repair off", name.c_str());
     enabled_ = false;
+    escape_start_ = false;
   }
 
   loader_ = std::make_unique<pluginlib::ClassLoader<nav2_core::GlobalPlanner>>(
@@ -223,7 +235,139 @@ FootprintRepairPlanner::Repaired FootprintRepairPlanner::repairPlan(
   return r;
 }
 
+std::vector<double> FootprintRepairPlanner::escapeMoves(const geometry_msgs::msg::PoseStamped & start)
+{
+  using nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
+  using nav2_costmap_2d::LETHAL_OBSTACLE;
+  nav2_costmap_2d::Costmap2D * cm = costmap_ros_->getCostmap();
+  std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(cm->getMutex()));
+  const double res = cm->getResolution(), step = res / 2.0;
+  const double x0 = start.pose.position.x, y0 = start.pose.position.y;
+  const double yaw = tf2::getYaw(start.pose.orientation), c = std::cos(yaw), s = std::sin(yaw);
+  auto free = [&](double d) {  // may the inner planner start here?
+      unsigned int mx, my;
+      if (!cm->worldToMap(x0 + d * c, y0 + d * s, mx, my)) {return false;}
+      const unsigned char v = cm->getCost(mx, my);
+      return v != LETHAL_OBSTACLE && v != INSCRIBED_INFLATED_OBSTACLE;
+    };
+  if (free(0.0)) {return {};}  // refused for another reason
+
+  // Lethal cells in reach, in the start pose's frame (cell centres).
+  double reach = 0.0;
+  for (const auto & q : padded_) {reach = std::max(reach, std::hypot(q.x, q.y));}
+  reach += escape_max_distance_ + escape_margin_ + res;
+  std::vector<Point2> cells;
+  int i0, j0, i1, j1;
+  cm->worldToMapEnforceBounds(x0 - reach, y0 - reach, i0, j0);
+  cm->worldToMapEnforceBounds(x0 + reach, y0 + reach, i1, j1);
+  for (int j = j0; j <= j1; ++j) {
+    for (int i = i0; i <= i1; ++i) {
+      if (cm->getCost(i, j) != LETHAL_OBSTACLE) {continue;}
+      double wx, wy;
+      cm->mapToWorld(i, j, wx, wy);
+      cells.push_back({(wx - x0) * c + (wy - y0) * s, -(wx - x0) * s + (wy - y0) * c});
+    }
+  }
+  auto inside = [&](const std::vector<Point2> & poly, double d) {  // lethal cells in the footprint
+      int n = 0;
+      for (const auto & q : cells) {
+        const double px = q.x - d;
+        bool in = false;
+        for (size_t a = 0, b = poly.size() - 1; a < poly.size(); b = a++) {
+          if ((poly[a].y > q.y) != (poly[b].y > q.y) &&
+            px < (poly[b].x - poly[a].x) * (q.y - poly[a].y) / (poly[b].y - poly[a].y) + poly[a].x) {in = !in;}
+        }
+        n += in;
+      }
+      return n;
+    };
+  if (inside(body_, 0.0) > 0) {return {};}  // the robot itself overlaps an obstacle: not judged here
+
+  std::vector<std::pair<double, double>> found;  // distance to the first free start, move
+  for (const double dir : {-1.0, 1.0}) {
+    // An obstacle already within the padding may be left, not approached: its cells never increase.
+    int pad = inside(padded_, 0.0);
+    double first = -1.0, last = 0.0;
+    for (double d = step; d <= escape_max_distance_ + escape_margin_ + 1e-9; d += step) {
+      const int now = inside(padded_, dir * d);
+      if (inside(body_, dir * d) > 0 || now > pad) {break;}
+      pad = now;
+      if (!free(dir * d)) {
+        if (first >= 0.0) {break;}
+        continue;
+      }
+      if (first < 0.0) {
+        if (d > escape_max_distance_) {break;}
+        first = d;
+      }
+      last = d;
+      if (d >= first + escape_margin_) {break;}  // clear of the edge, so noise does not trap it again
+    }
+    if (first >= 0.0) {found.push_back({first, dir * last});}
+  }
+  std::sort(found.begin(), found.end());
+  std::vector<double> moves;
+  for (const auto & f : found) {moves.push_back(f.second);}
+  return moves;
+}
+
+// Way out of a start inside the planning radius (2026-12-22). The inner planner plans for a circle
+// (global costmap robot_radius, 0.21 m) and refuses a start with an obstacle inside it ("Start
+// occupied"), but base_link sits 0.10 m from the front, so the robot can stand clear of an obstacle
+// that is inside the circle; stop_before_overlap parks it by the real footprint, too. On 12-22 it
+// stopped short of the dog bowl with cells 0.17 m from its centre and refused every goal after that,
+// "move back" included. Now the plan starts with the shortest straight move, back or forth, along
+// which the real footprint stays clear and that ends outside the circle; the rest is planned from there.
 nav_msgs::msg::Path FootprintRepairPlanner::createPlan(
+  const geometry_msgs::msg::PoseStamped & start, const geometry_msgs::msg::PoseStamped & goal,
+  std::function<bool()> cancel_checker)
+{
+  try {
+    return planFrom(start, goal, cancel_checker);
+  } catch (const nav2_core::StartOccupied &) {
+    if (!escape_start_) {throw;}
+    const double yaw = tf2::getYaw(start.pose.orientation);
+    const double step = costmap_ros_->getCostmap()->getResolution();
+    for (const double move : escapeMoves(start)) {
+      geometry_msgs::msg::PoseStamped from = start;
+      from.pose.position.x += move * std::cos(yaw);
+      from.pose.position.y += move * std::sin(yaw);
+      nav_msgs::msg::Path rest;
+      try {
+        rest = planFrom(from, goal, cancel_checker);
+      } catch (const nav2_core::PlannerCancelled &) {
+        throw;
+      } catch (const nav2_core::PlannerException & e) {
+        RCLCPP_INFO(
+          logger_, "%s: start occupied, no plan after moving %.2f m: %s", name_.c_str(), move, e.what());
+        continue;
+      }
+      if (rest.poses.empty()) {continue;}
+      nav_msgs::msg::Path path;
+      path.header = rest.header;
+      const double heading = move < 0.0 ? yaw + M_PI : yaw;  // path tangent, as the inner planner's poses
+      const int n = std::max(1, static_cast<int>(std::ceil(std::abs(move) / step)));
+      for (int k = 0; k < n; ++k) {
+        geometry_msgs::msg::PoseStamped ps = start;
+        ps.header = rest.header;
+        ps.pose.position.x += move * k / n * std::cos(yaw);
+        ps.pose.position.y += move * k / n * std::sin(yaw);
+        ps.pose.orientation.x = ps.pose.orientation.y = 0.0;
+        ps.pose.orientation.z = std::sin(heading / 2.0);
+        ps.pose.orientation.w = std::cos(heading / 2.0);
+        path.poses.push_back(ps);
+      }
+      path.poses.insert(path.poses.end(), rest.poses.begin(), rest.poses.end());
+      RCLCPP_INFO(
+        logger_, "%s: start occupied for the planning radius, footprint clear: %.2f m straight %s first",
+        name_.c_str(), std::abs(move), move < 0.0 ? "back" : "ahead");
+      return path;
+    }
+    throw;
+  }
+}
+
+nav_msgs::msg::Path FootprintRepairPlanner::planFrom(
   const geometry_msgs::msg::PoseStamped & start, const geometry_msgs::msg::PoseStamped & goal,
   std::function<bool()> cancel_checker)
 {
